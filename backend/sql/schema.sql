@@ -1,0 +1,136 @@
+-- Skema Lengkap MySQL / MariaDB untuk Aplikasi Nila-ku
+CREATE DATABASE IF NOT EXISTS nilaku_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE nilaku_db;
+
+CREATE TABLE users (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    email VARCHAR(120) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    phone VARCHAR(20) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE locations (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    address TEXT NULL,
+    description TEXT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_locations_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE ponds (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    location_id BIGINT UNSIGNED NOT NULL,
+    code VARCHAR(30) NOT NULL,
+    name VARCHAR(80) NOT NULL,
+    pond_type ENUM('terpal', 'beton', 'tanah', 'bioflok') NOT NULL DEFAULT 'terpal',
+    area_m2 DECIMAL(8,2) NOT NULL,
+    capacity_fish INT UNSIGNED NOT NULL DEFAULT 0,
+    status ENUM('active', 'maintenance', 'empty') NOT NULL DEFAULT 'empty',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_ponds_location FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE CASCADE
+);
+
+CREATE TABLE cycles (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    pond_id BIGINT UNSIGNED NOT NULL,
+    cycle_code VARCHAR(50) NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE NULL,
+    initial_stock_count INT UNSIGNED NOT NULL,
+    initial_seed_weight_kg DECIMAL(8,2) NOT NULL DEFAULT 0,
+    status ENUM('active', 'harvested', 'closed') NOT NULL DEFAULT 'active',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_cycles_pond FOREIGN KEY (pond_id) REFERENCES ponds(id) ON DELETE CASCADE
+);
+
+CREATE TABLE production_costs (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    cycle_id BIGINT UNSIGNED NOT NULL,
+    cost_date DATE NOT NULL,
+    category ENUM('seed', 'feed', 'medicine', 'support', 'other') NOT NULL,
+    item_name VARCHAR(150) NOT NULL,
+    quantity DECIMAL(10,2) NOT NULL DEFAULT 1,
+    unit VARCHAR(20) NOT NULL DEFAULT 'unit',
+    unit_price DECIMAL(14,2) NOT NULL DEFAULT 0,
+    total_amount DECIMAL(14,2) GENERATED ALWAYS AS (quantity * unit_price) STORED,
+    notes VARCHAR(255) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_costs_cycle FOREIGN KEY (cycle_id) REFERENCES cycles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE feedings (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    cycle_id BIGINT UNSIGNED NOT NULL,
+    feed_date DATE NOT NULL,
+    feed_time VARCHAR(10) NOT NULL,
+    feed_type VARCHAR(100) NOT NULL,
+    feed_kg DECIMAL(8,2) NOT NULL,
+    notes VARCHAR(255) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_feedings_cycle FOREIGN KEY (cycle_id) REFERENCES cycles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE samplings (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    cycle_id BIGINT UNSIGNED NOT NULL,
+    sampling_date DATE NOT NULL,
+    sample_count INT UNSIGNED NOT NULL,
+    avg_weight_gram DECIMAL(8,2) NOT NULL,
+    avg_length_cm DECIMAL(8,2) NOT NULL DEFAULT 0,
+    notes VARCHAR(255) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_samplings_cycle FOREIGN KEY (cycle_id) REFERENCES cycles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE mortalities (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    cycle_id BIGINT UNSIGNED NOT NULL,
+    mortality_date DATE NOT NULL,
+    dead_count INT UNSIGNED NOT NULL,
+    cause VARCHAR(150) NULL,
+    notes VARCHAR(255) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_mortalities_cycle FOREIGN KEY (cycle_id) REFERENCES cycles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE harvests (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    cycle_id BIGINT UNSIGNED NOT NULL,
+    harvest_date DATE NOT NULL,
+    fish_count INT UNSIGNED NOT NULL DEFAULT 0,
+    total_weight_kg DECIMAL(10,2) NOT NULL,
+    price_per_kg DECIMAL(12,2) NOT NULL,
+    total_revenue DECIMAL(14,2) GENERATED ALWAYS AS (total_weight_kg * price_per_kg) STORED,
+    notes VARCHAR(255) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_harvests_cycle FOREIGN KEY (cycle_id) REFERENCES cycles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE sales (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    cycle_id BIGINT UNSIGNED NOT NULL,
+    sale_date DATE NOT NULL,
+    buyer_name VARCHAR(120) NOT NULL,
+    fish_count INT UNSIGNED NOT NULL DEFAULT 0,
+    weight_kg DECIMAL(10,2) NOT NULL,
+    price_per_kg DECIMAL(12,2) NOT NULL,
+    total_payment DECIMAL(14,2) GENERATED ALWAYS AS (weight_kg * price_per_kg) STORED,
+    notes VARCHAR(255) NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_sales_cycle FOREIGN KEY (cycle_id) REFERENCES cycles(id) ON DELETE CASCADE
+);

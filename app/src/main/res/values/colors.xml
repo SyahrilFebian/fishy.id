@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="nila_blue_primary">#FF0284C7</color>
+    <color name="nila_blue_dark_variant">#FF0369A1</color>
+    <color name="nila_green_secondary">#FF10B981</color>
+    <color name="nila_teal_tertiary">#FF0EA5E9</color>
+    <color name="nila_background">#FFF8FAFC</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

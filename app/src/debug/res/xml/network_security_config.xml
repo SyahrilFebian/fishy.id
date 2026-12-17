@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Debug builds allow local HTTP LAN servers (e.g., 192.168.x.x) while keeping system TLS trust. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

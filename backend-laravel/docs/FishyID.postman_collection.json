@@ -1,0 +1,940 @@
+{
+  "info": {
+    "name": "Fishy.id Laravel REST API Collection (CRUD Lengkap Per Fitur)",
+    "_postman_id": "a9c8e210-7b33-4a9b-8f4e-fishyid2026v2",
+    "description": "Koleksi Postman lengkap per fitur dengan operasi CRUD (POST, GET, PUT/PATCH, DELETE) untuk backend Laravel + JWT + MySQL fishyid_db.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000/api" },
+    { "key": "emailTemp", "value": "uci.test@fishy.id" },
+    { "key": "emailA", "value": "uci.1@fishy.id" },
+    { "key": "emailB", "value": "uci.2@fishy.id" },
+    { "key": "password", "value": "Uci1212!" },
+    { "key": "kodeKolamA", "value": "A1" },
+    { "key": "tokenTemp", "value": "" },
+    { "key": "tokenA", "value": "" },
+    { "key": "tokenB", "value": "" },
+    { "key": "lokasiIdA", "value": "" },
+    { "key": "lokasiTempId", "value": "" },
+    { "key": "kolamIdA", "value": "" },
+    { "key": "kolamTempId", "value": "" },
+    { "key": "siklusIdA", "value": "" },
+    { "key": "siklusTempId", "value": "" },
+    { "key": "siklusSyncId", "value": "" },
+    { "key": "biayaIdA", "value": "" },
+    { "key": "biayaTempId", "value": "" },
+    { "key": "pakanIdA", "value": "" },
+    { "key": "pakanTempId", "value": "" },
+    { "key": "panenIdA", "value": "" },
+    { "key": "drafBiayaId", "value": "" },
+    { "key": "drafPakanId", "value": "" },
+    { "key": "drafPanenId", "value": "" },
+    { "key": "pesanTempId", "value": "" },
+    { "key": "uuidBiaya", "value": "pm-uuid-biaya-001" },
+    { "key": "uuidPakan", "value": "pm-uuid-pakan-001" },
+    { "key": "biayaSyncId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "01. Kesehatan API & Koneksi Database",
+      "item": [
+        {
+          "name": "GET Cek Kesehatan API & MySQL fishyid_db",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('API sehat dan terhubung ke fishyid_db (200)', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const d = pm.response.json().data;",
+                  "  pm.expect(d.database_terhubung).to.eql(true);",
+                  "});",
+                  "const ts = Date.now();",
+                  "const shortId = String(ts).slice(-5);",
+                  "pm.collectionVariables.set('kodeKolamA', `PM${shortId}`);",
+                  "pm.collectionVariables.set('uuidBiaya', `pm-biaya-${ts}`);",
+                  "pm.collectionVariables.set('uuidPakan', `pm-pakan-${ts}`);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/kesehatan"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02. Autentikasi JWT (POST, GET, PUT, DELETE)",
+      "item": [
+        {
+          "name": "POST Daftar Akun Sementara (Untuk Uji Delete)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Daftar sementara 201', () => pm.response.to.have.status(201));", "pm.collectionVariables.set('tokenTemp', pm.response.json().data.token);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nama\": \"Akun Sementara\",\n  \"email\": \"{{emailTemp}}\",\n  \"kata_sandi\": \"{{password}}\",\n  \"nomor_telepon\": \"081200000001\"\n}" },
+            "url": "{{baseUrl}}/autentikasi/daftar"
+          }
+        },
+        {
+          "name": "DELETE Hapus Akun Bersih (emailTemp)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Hapus akun berhasil 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenTemp}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/autentikasi/profil"
+          }
+        },
+        {
+          "name": "GET Profil Setelah Akun Dihapus (Ditolak 401)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Token akun terhapus ditolak 401', () => pm.response.to.have.status(401));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenTemp}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/autentikasi/profil"
+          }
+        },
+        {
+          "name": "POST Register Pengguna A (uci.1@fishy.id)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Register 201 atau 422 jika akun fix sudah terdaftar', () => pm.expect([201, 422]).to.include(pm.response.code));", "const j = pm.response.json();", "if (pm.response.code === 201 && j.data && j.data.token) { pm.collectionVariables.set('tokenA', j.data.token); }"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nama\": \"Pembudidaya Postman A\",\n  \"email\": \"{{emailA}}\",\n  \"kata_sandi\": \"{{password}}\",\n  \"nomor_telepon\": \"081234560001\"\n}" },
+            "url": "{{baseUrl}}/autentikasi/daftar"
+          }
+        },
+        {
+          "name": "POST Register Email Duplikat (Ditolak 422)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Email duplikat 422', () => pm.response.to.have.status(422));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nama\": \"Duplikat A\",\n  \"email\": \"{{emailA}}\",\n  \"kata_sandi\": \"{{password}}\"\n}" },
+            "url": "{{baseUrl}}/autentikasi/daftar"
+          }
+        },
+        {
+          "name": "POST Login Kata Sandi Salah (Ditolak 401)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Sandi salah 401', () => pm.response.to.have.status(401));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{emailA}}\",\n  \"kata_sandi\": \"SalahBanget999\"\n}" },
+            "url": "{{baseUrl}}/autentikasi/masuk"
+          }
+        },
+        {
+          "name": "POST Login Berhasil Pengguna A (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Login 200', () => pm.response.to.have.status(200));", "pm.collectionVariables.set('tokenA', pm.response.json().data.token);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{emailA}}\",\n  \"kata_sandi\": \"{{password}}\"\n}" },
+            "url": "{{baseUrl}}/autentikasi/masuk"
+          }
+        },
+        {
+          "name": "GET Profil Tanpa Token (Ditolak 401)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Tanpa token 401', () => pm.response.to.have.status(401));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/autentikasi/profil"
+          }
+        },
+        {
+          "name": "GET Profil Pengguna A (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Profil 200 tanpa kata_sandi_hash', () => { pm.response.to.have.status(200); pm.expect(pm.response.text()).to.not.include('kata_sandi_hash'); });"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/autentikasi/profil"
+          }
+        },
+        {
+          "name": "PUT Ubah Profil Pengguna A (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Update profil 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.nama).to.eql('Pembudidaya Postman A Update'); });"] } }],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nama\": \"Pembudidaya Postman A Update\",\n  \"nomor_telepon\": \"081234560099\"\n}" },
+            "url": "{{baseUrl}}/autentikasi/profil"
+          }
+        },
+        {
+          "name": "POST Logout Blacklist Token (200)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Logout 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/autentikasi/keluar"
+          }
+        },
+        {
+          "name": "GET Profil Token Blacklist (Ditolak 401)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Token blacklist 401', () => pm.response.to.have.status(401));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/autentikasi/profil"
+          }
+        },
+        {
+          "name": "POST Login Ulang Pengguna A",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Login ulang 200', () => pm.response.to.have.status(200));", "pm.collectionVariables.set('tokenA', pm.response.json().data.token);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{emailA}}\",\n  \"kata_sandi\": \"{{password}}\"\n}" },
+            "url": "{{baseUrl}}/autentikasi/masuk"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03. Lokasi Budidaya (CRUD: POST, GET, PUT, DELETE)",
+      "item": [
+        {
+          "name": "POST Tambah Lokasi Utama",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Buat lokasi utama 201', () => pm.response.to.have.status(201));", "pm.collectionVariables.set('lokasiIdA', pm.response.json().data.id_lokasi);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nama_lokasi\": \"Tambak Postman Utara\",\n  \"alamat\": \"Jl. Nila Raya No. 10\",\n  \"keterangan\": \"Lokasi pengujian CRUD\"\n}" },
+            "url": "{{baseUrl}}/lokasi-budidaya"
+          }
+        },
+        {
+          "name": "POST Tambah Lokasi Sementara (Untuk Delete)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Buat lokasi sementara 201', () => pm.response.to.have.status(201));", "pm.collectionVariables.set('lokasiTempId', pm.response.json().data.id_lokasi);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nama_lokasi\": \"Lokasi Sementara Hapus\",\n  \"alamat\": \"Jl. Hapus No. 1\"\n}" },
+            "url": "{{baseUrl}}/lokasi-budidaya"
+          }
+        },
+        {
+          "name": "GET Daftar Lokasi Budidaya",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('List lokasi 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.length).to.be.at.least(2); });"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/lokasi-budidaya"
+          }
+        },
+        {
+          "name": "GET Detail Lokasi Budidaya",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Detail lokasi 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.id_lokasi).to.eql(Number(pm.collectionVariables.get('lokasiIdA'))); });"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/lokasi-budidaya/{{lokasiIdA}}"
+          }
+        },
+        {
+          "name": "PUT Ubah Lokasi Budidaya",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Update lokasi 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.nama_lokasi).to.eql('Tambak Postman Utara Revisi'); });"] } }],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nama_lokasi\": \"Tambak Postman Utara Revisi\",\n  \"alamat\": \"Jl. Nila Raya No. 12\",\n  \"keterangan\": \"Lokasi sudah diubah via PUT\"\n}" },
+            "url": "{{baseUrl}}/lokasi-budidaya/{{lokasiIdA}}"
+          }
+        },
+        {
+          "name": "DELETE Hapus Lokasi Kosong (lokasiTempId)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Hapus lokasi kosong 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/lokasi-budidaya/{{lokasiTempId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04. Kolam (CRUD: POST, GET, PUT, DELETE)",
+      "item": [
+        {
+          "name": "POST Tambah Kolam A1",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Buat kolam A1 201', () => pm.response.to.have.status(201));", "pm.collectionVariables.set('kolamIdA', pm.response.json().data.id_kolam);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_lokasi\": {{lokasiIdA}},\n  \"kode_kolam\": \"{{kodeKolamA}}\",\n  \"nama_kolam\": \"Kolam Terpal {{kodeKolamA}}\",\n  \"jenis_kolam\": \"terpal\",\n  \"luas_m2\": 40,\n  \"kapasitas_ikan\": 2500,\n  \"status\": \"kosong\"\n}" },
+            "url": "{{baseUrl}}/kolam"
+          }
+        },
+        {
+          "name": "POST Tambah Kolam Sementara (Untuk Delete)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Buat kolam sementara 201', () => pm.response.to.have.status(201));", "pm.collectionVariables.set('kolamTempId', pm.response.json().data.id_kolam);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_lokasi\": {{lokasiIdA}},\n  \"kode_kolam\": \"TMP1\",\n  \"nama_kolam\": \"Kolam Sementara\",\n  \"jenis_kolam\": \"bioflok\",\n  \"luas_m2\": 20,\n  \"kapasitas_ikan\": 1000,\n  \"status\": \"kosong\"\n}" },
+            "url": "{{baseUrl}}/kolam"
+          }
+        },
+        {
+          "name": "GET Daftar Kolam",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('List kolam 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.length).to.be.at.least(2); });"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/kolam?id_lokasi={{lokasiIdA}}"
+          }
+        },
+        {
+          "name": "GET Detail Kolam A1",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Detail kolam 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/kolam/{{kolamIdA}}"
+          }
+        },
+        {
+          "name": "PUT Ubah Data Kolam A1",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Update kolam 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.nama_kolam).to.eql('Kolam A1 Terpal Baru'); });"] } }],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_lokasi\": {{lokasiIdA}},\n  \"kode_kolam\": \"{{kodeKolamA}}\",\n  \"nama_kolam\": \"Kolam A1 Terpal Baru\",\n  \"jenis_kolam\": \"terpal\",\n  \"luas_m2\": 45,\n  \"kapasitas_ikan\": 2800,\n  \"status\": \"kosong\"\n}" },
+            "url": "{{baseUrl}}/kolam/{{kolamIdA}}"
+          }
+        },
+        {
+          "name": "DELETE Hapus Kolam Kosong (kolamTempId)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Hapus kolam kosong 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/kolam/{{kolamTempId}}"
+          }
+        },
+        {
+          "name": "DELETE Lokasi Dengan Kolam Aktif (Ditolak 409)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Tolak hapus lokasi yang punya kolam 409', () => pm.response.to.have.status(409));"] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/lokasi-budidaya/{{lokasiIdA}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "05. Siklus Budidaya (CRUD: POST, GET, PUT, PATCH, DELETE)",
+      "item": [
+        {
+          "name": "POST Buat Siklus Sementara (Untuk Uji Status & Delete)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Buat siklus sementara 201', () => pm.response.to.have.status(201));", "pm.collectionVariables.set('siklusTempId', pm.response.json().data.id_siklus);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_kolam\": {{kolamIdA}},\n  \"kode_siklus\": \"SIK-TMP\",\n  \"nama_siklus\": \"Siklus Uji Status & Hapus\",\n  \"tanggal_mulai\": \"2026-10-01\",\n  \"jumlah_tebar_awal\": 1000,\n  \"berat_benih_awal_kg\": 10,\n  \"target_umur_panen_bulan\": 4,\n  \"status\": \"persiapan\"\n}" },
+            "url": "{{baseUrl}}/siklus-budidaya"
+          }
+        },
+        {
+          "name": "PATCH Ubah Status Siklus Sementara (persiapan -> ditutup)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Ubah status ke ditutup 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.status).to.eql('ditutup'); });"] } }],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"ditutup\",\n  \"tanggal_selesai\": \"2026-10-05\"\n}" },
+            "url": "{{baseUrl}}/siklus-budidaya/{{siklusTempId}}/status"
+          }
+        },
+        {
+          "name": "PATCH Tolak Status dipanen Manual (422)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Ubah status manual ke dipanen ditolak 422', () => pm.response.to.have.status(422));"] } }],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"status\": \"dipanen\"\n}" },
+            "url": "{{baseUrl}}/siklus-budidaya/{{siklusTempId}}/status"
+          }
+        },
+        {
+          "name": "DELETE Hapus Siklus Sementara (siklusTempId)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Hapus siklus kosong 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/siklus-budidaya/{{siklusTempId}}"
+          }
+        },
+        {
+          "name": "POST Buat Siklus Utama + Estimasi Panen 2027-07-01",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Buat siklus utama 201 + estimasi 2027-07-01', () => { pm.response.to.have.status(201); const d = pm.response.json().data; pm.expect(d.tanggal_estimasi_panen).to.eql('2027-07-01'); pm.collectionVariables.set('siklusIdA', d.id_siklus); });"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_kolam\": {{kolamIdA}},\n  \"kode_siklus\": \"SIK-PM-01\",\n  \"nama_siklus\": \"Siklus Postman 1\",\n  \"tanggal_mulai\": \"2027-01-01\",\n  \"jumlah_tebar_awal\": 2000,\n  \"berat_benih_awal_kg\": 20,\n  \"target_umur_panen_bulan\": 6,\n  \"kondisi_kolam\": \"Air jernih\",\n  \"status\": \"aktif\"\n}" },
+            "url": "{{baseUrl}}/siklus-budidaya"
+          }
+        },
+        {
+          "name": "POST Cegah Dua Siklus Aktif di 1 Kolam (409)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Siklus aktif ganda ditolak 409', () => pm.response.to.have.status(409));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_kolam\": {{kolamIdA}},\n  \"kode_siklus\": \"SIK-GANDA\",\n  \"nama_siklus\": \"Siklus Ganda\",\n  \"tanggal_mulai\": \"2027-02-01\",\n  \"jumlah_tebar_awal\": 1500,\n  \"target_umur_panen_bulan\": 4,\n  \"status\": \"aktif\"\n}" },
+            "url": "{{baseUrl}}/siklus-budidaya"
+          }
+        },
+        {
+          "name": "GET Daftar Siklus Budidaya",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('List siklus 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/siklus-budidaya?id_kolam={{kolamIdA}}"
+          }
+        },
+        {
+          "name": "GET Detail Siklus Budidaya",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Detail siklus 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/siklus-budidaya/{{siklusIdA}}"
+          }
+        },
+        {
+          "name": "PUT Ubah Siklus & Estimasi Panen (2027-05-01)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Update siklus 200 + estimasi 2027-05-01', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.tanggal_estimasi_panen).to.eql('2027-05-01'); });"] } }],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_kolam\": {{kolamIdA}},\n  \"kode_siklus\": \"SIK-PM-01\",\n  \"nama_siklus\": \"Siklus Postman 1 Revisi\",\n  \"tanggal_mulai\": \"2027-01-01\",\n  \"jumlah_tebar_awal\": 2000,\n  \"berat_benih_awal_kg\": 20,\n  \"target_umur_panen_bulan\": 4,\n  \"kondisi_kolam\": \"Air stabil\",\n  \"status\": \"aktif\"\n}" },
+            "url": "{{baseUrl}}/siklus-budidaya/{{siklusIdA}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "06. Biaya Produksi (CRUD: POST, GET, PUT, DELETE)",
+      "item": [
+        {
+          "name": "POST Catat Biaya Produksi Utama (Total Dihitung Backend)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Buat biaya 201 + total server 600000', () => { pm.response.to.have.status(201); const d = pm.response.json().data; pm.expect(d.total_biaya).to.eql(600000); pm.collectionVariables.set('biayaIdA', d.id_biaya); });"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_siklus\": {{siklusIdA}},\n  \"tanggal_biaya\": \"2027-01-10\",\n  \"kategori_biaya\": \"pakan\",\n  \"nama_item\": \"Pelet 781 Postman\",\n  \"jumlah\": 50,\n  \"satuan\": \"kg\",\n  \"harga_satuan\": 12000,\n  \"total_biaya\": 1,\n  \"keterangan\": \"Pembelian pakan awal\"\n}" },
+            "url": "{{baseUrl}}/biaya-produksi"
+          }
+        },
+        {
+          "name": "POST Catat Biaya Sementara (Untuk Uji Delete)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Buat biaya sementara 201', () => pm.response.to.have.status(201));", "pm.collectionVariables.set('biayaTempId', pm.response.json().data.id_biaya);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_siklus\": {{siklusIdA}},\n  \"tanggal_biaya\": \"2027-01-12\",\n  \"kategori_biaya\": \"obat\",\n  \"nama_item\": \"Probiotik Uji Hapus\",\n  \"jumlah\": 2,\n  \"satuan\": \"botol\",\n  \"harga_satuan\": 25000\n}" },
+            "url": "{{baseUrl}}/biaya-produksi"
+          }
+        },
+        {
+          "name": "GET Daftar Biaya Produksi + Filter",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('List biaya 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.length).to.be.at.least(2); });"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/biaya-produksi?id_siklus={{siklusIdA}}"
+          }
+        },
+        {
+          "name": "GET Detail Biaya Produksi",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Detail biaya 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/biaya-produksi/{{biayaIdA}}"
+          }
+        },
+        {
+          "name": "PUT Ubah Biaya Produksi (Cek Hitung Ulang & Versi=2)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Update biaya 200 + versi 2 + total 600000', () => { pm.response.to.have.status(200); const d = pm.response.json().data; pm.expect(d.versi).to.eql(2); pm.expect(d.total_biaya).to.eql(600000); });"] } }],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_siklus\": {{siklusIdA}},\n  \"tanggal_biaya\": \"2027-01-10\",\n  \"kategori_biaya\": \"pakan\",\n  \"nama_item\": \"Pelet 781 Revisi\",\n  \"jumlah\": 50,\n  \"satuan\": \"kg\",\n  \"harga_satuan\": 12000,\n  \"keterangan\": \"Diubah via PUT\"\n}" },
+            "url": "{{baseUrl}}/biaya-produksi/{{biayaIdA}}"
+          }
+        },
+        {
+          "name": "DELETE Hapus Biaya Sementara (biayaTempId)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Hapus biaya 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/biaya-produksi/{{biayaTempId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "07. Pemberian Pakan (CRUD: POST, GET, PUT, DELETE)",
+      "item": [
+        {
+          "name": "POST Catat Pemberian Pakan Utama",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Buat pakan 201', () => pm.response.to.have.status(201));", "pm.collectionVariables.set('pakanIdA', pm.response.json().data.id_pemberian_pakan);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_siklus\": {{siklusIdA}},\n  \"tanggal_pemberian\": \"2027-01-11\",\n  \"waktu_pemberian\": \"07:30:00\",\n  \"jenis_pakan\": \"Pelet 781\",\n  \"jumlah_pakan_kg\": 25,\n  \"biaya_pakan\": 300000,\n  \"keterangan\": \"Pakan pagi\"\n}" },
+            "url": "{{baseUrl}}/pemberian-pakan"
+          }
+        },
+        {
+          "name": "POST Catat Pemberian Pakan Sementara (Untuk Uji Delete)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Buat pakan sementara 201', () => pm.response.to.have.status(201));", "pm.collectionVariables.set('pakanTempId', pm.response.json().data.id_pemberian_pakan);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_siklus\": {{siklusIdA}},\n  \"tanggal_pemberian\": \"2027-01-12\",\n  \"waktu_pemberian\": \"17:00:00\",\n  \"jenis_pakan\": \"Pelet Uji Hapus\",\n  \"jumlah_pakan_kg\": 5,\n  \"biaya_pakan\": 0\n}" },
+            "url": "{{baseUrl}}/pemberian-pakan"
+          }
+        },
+        {
+          "name": "GET Daftar Pemberian Pakan",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('List pakan 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.length).to.be.at.least(2); });"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/pemberian-pakan?id_siklus={{siklusIdA}}"
+          }
+        },
+        {
+          "name": "GET Detail Pemberian Pakan",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Detail pakan 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/pemberian-pakan/{{pakanIdA}}"
+          }
+        },
+        {
+          "name": "PUT Ubah Pemberian Pakan (Cek Versi=2)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Update pakan 200 + versi 2', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.versi).to.eql(2); });"] } }],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_siklus\": {{siklusIdA}},\n  \"tanggal_pemberian\": \"2027-01-11\",\n  \"waktu_pemberian\": \"07:45:00\",\n  \"jenis_pakan\": \"Pelet 781-2 Revisi\",\n  \"jumlah_pakan_kg\": 25,\n  \"biaya_pakan\": 300000,\n  \"keterangan\": \"Diubah via PUT\"\n}" },
+            "url": "{{baseUrl}}/pemberian-pakan/{{pakanIdA}}"
+          }
+        },
+        {
+          "name": "DELETE Hapus Pemberian Pakan Sementara (pakanTempId)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Hapus pakan 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/pemberian-pakan/{{pakanTempId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "08. Panen Total (CRUD: POST, GET, PUT, DELETE + Atomik)",
+      "item": [
+        {
+          "name": "POST Catat Panen Pertama (Uji Edit & Hapus)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Panen 201 + siklus dipanen + kolam kosong', () => { pm.response.to.have.status(201); const d = pm.response.json().data; pm.expect(d.status_siklus).to.eql('dipanen'); pm.expect(d.status_kolam).to.eql('kosong'); pm.collectionVariables.set('panenIdA', d.id_panen); });"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_siklus\": {{siklusIdA}},\n  \"tanggal_panen\": \"2027-05-01\",\n  \"jumlah_ikan\": 1800,\n  \"total_berat_kg\": 400,\n  \"harga_per_kg\": 28000,\n  \"keterangan\": \"Panen awal untuk uji CRUD\"\n}" },
+            "url": "{{baseUrl}}/panen"
+          }
+        },
+        {
+          "name": "GET Daftar Panen",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('List panen 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/panen?id_siklus={{siklusIdA}}"
+          }
+        },
+        {
+          "name": "GET Detail Panen",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Detail panen 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/panen/{{panenIdA}}"
+          }
+        },
+        {
+          "name": "PUT Ubah Data Panen (Hitung Ulang Pendapatan & Tanggal Selesai)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Update panen 200 + total 11890000', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.total_pendapatan).to.eql(11890000); });"] } }],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"tanggal_panen\": \"2027-05-03\",\n  \"jumlah_ikan\": 1820,\n  \"total_berat_kg\": 410,\n  \"harga_per_kg\": 29000,\n  \"keterangan\": \"Koreksi timbangan\"\n}" },
+            "url": "{{baseUrl}}/panen/{{panenIdA}}"
+          }
+        },
+        {
+          "name": "DELETE Hapus Panen Sah (Pulihkan Siklus & Kolam ke aktif)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Hapus panen sah 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/panen/{{panenIdA}}"
+          }
+        },
+        {
+          "name": "POST Catat Panen Final (Pendapatan 11.2jt, Siklus dipanen, Kolam kosong)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Panen final 201', () => { pm.response.to.have.status(201); const d = pm.response.json().data; pm.expect(d.total_pendapatan).to.eql(11200000); pm.expect(d.status_siklus).to.eql('dipanen'); pm.expect(d.status_kolam).to.eql('kosong'); pm.collectionVariables.set('panenIdA', d.id_panen); });"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_siklus\": {{siklusIdA}},\n  \"tanggal_panen\": \"2027-05-01\",\n  \"jumlah_ikan\": 1800,\n  \"total_berat_kg\": 400,\n  \"harga_per_kg\": 28000,\n  \"keterangan\": \"Panen total final\"\n}" },
+            "url": "{{baseUrl}}/panen"
+          }
+        },
+        {
+          "name": "POST Cegah Panen Ganda Pada Siklus Sama (Ditolak 409)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Panen ganda 409', () => pm.response.to.have.status(409));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_siklus\": {{siklusIdA}},\n  \"tanggal_panen\": \"2027-05-02\",\n  \"jumlah_ikan\": 50,\n  \"total_berat_kg\": 10,\n  \"harga_per_kg\": 28000\n}" },
+            "url": "{{baseUrl}}/panen"
+          }
+        },
+        {
+          "name": "POST Mulai Siklus Baru Pada Kolam Kosong (SIK-PM-02)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Siklus baru setelah panen 201', () => pm.response.to.have.status(201));", "pm.collectionVariables.set('siklusIdA', pm.response.json().data.id_siklus);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_kolam\": {{kolamIdA}},\n  \"kode_siklus\": \"SIK-PM-02\",\n  \"nama_siklus\": \"Siklus Postman 2\",\n  \"tanggal_mulai\": \"2026-08-10\",\n  \"jumlah_tebar_awal\": 2200,\n  \"berat_benih_awal_kg\": 22,\n  \"target_umur_panen_bulan\": 4,\n  \"status\": \"aktif\"\n}" },
+            "url": "{{baseUrl}}/siklus-budidaya"
+          }
+        },
+        {
+          "name": "DELETE Panen Lama Saat Sudah Ada Siklus Baru (Ditolak 409)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Hapus panen lama saat ada siklus baru ditolak 409', () => pm.response.to.have.status(409));"] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/panen/{{panenIdA}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "09. Dasbor & Laporan Evaluasi (GET)",
+      "item": [
+        {
+          "name": "GET Ringkasan Dasbor (Biaya, Pendapatan, Laba, HPP, FCR)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Dasbor 200', () => pm.response.to.have.status(200));", "const d = pm.response.json().data;", "pm.expect(d.total_biaya_produksi).to.eql(600000);", "pm.expect(d.total_pendapatan).to.eql(11200000);", "pm.expect(d.keuntungan).to.eql(10600000);", "pm.expect(d.hpp_per_kg).to.eql(1500);"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/dasbor/ringkasan?id_kolam={{kolamIdA}}"
+          }
+        },
+        {
+          "name": "GET Perbandingan Antarsiklus",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Perbandingan siklus 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/siklus-budidaya/perbandingan"
+          }
+        },
+        {
+          "name": "GET Laporan Semua + Filter Kolam & Tanggal",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Laporan filter 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/laporan?jenis_laporan=semua&id_kolam={{kolamIdA}}&tanggal_mulai=2027-01-01&tanggal_selesai=2027-12-31"
+          }
+        },
+        {
+          "name": "GET Laporan Keuangan",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Laporan keuangan 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/laporan?jenis_laporan=keuangan"
+          }
+        }
+      ]
+    },
+    {
+      "name": "10. Langganan (GET & POST Simulasi)",
+      "item": [
+        {
+          "name": "GET Status Paket Gratis, Uji Coba 60 Hari & Riwayat",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Langganan 200', () => { pm.response.to.have.status(200); const l = pm.response.json().data.langganan; pm.expect(l.paket).to.eql('gratis'); pm.expect(l.batas_maksimal_kolam).to.eql(2); });"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/langganan"
+          }
+        },
+        {
+          "name": "POST Tingkatkan ke Premium Bulanan (Simulasi)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Upgrade premium 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.paket).to.eql('premium'); });"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"kode_paket\": \"premium_bulanan\"\n}" },
+            "url": "{{baseUrl}}/langganan/tingkatkan"
+          }
+        },
+        {
+          "name": "POST Turunkan ke Paket Gratis",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Downgrade gratis 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.paket).to.eql('gratis'); });"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/langganan/turunkan"
+          }
+        }
+      ]
+    },
+    {
+      "name": "11. Chatbot Dalam Aplikasi (GET, POST, Konfirmasi/Batal, DELETE)",
+      "item": [
+        {
+          "name": "GET Riwayat Pesan Chatbot Awal",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('GET pesan chatbot 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/chatbot/pesan"
+          }
+        },
+        {
+          "name": "POST Pesan Chatbot Biaya Produksi (Belum Simpan Sebelum Konfirmasi)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const d = pm.response.json().data;", "pm.test('Chatbot biaya menunggu_konfirmasi', () => { pm.response.to.have.status(200); pm.expect(d.draf.jenis_data).to.eql('biaya_produksi'); pm.expect(d.data_tersimpan).to.eql(null); });", "pm.collectionVariables.set('drafBiayaId', d.draf.id_draf);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"pesan\": \"Beli pakan 10 kg seharga Rp100.000 untuk kolam {{kodeKolamA}}\"\n}" },
+            "url": "{{baseUrl}}/chatbot/pesan"
+          }
+        },
+        {
+          "name": "POST Konfirmasi Draf Biaya Chatbot",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Konfirmasi biaya chatbot 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.draf.status).to.eql('dikonfirmasi'); });"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/chatbot/konfirmasi/{{drafBiayaId}}"
+          }
+        },
+        {
+          "name": "POST Pesan Chatbot Pemberian Pakan",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const d = pm.response.json().data;", "pm.test('Chatbot pakan menunggu_konfirmasi', () => { pm.response.to.have.status(200); pm.expect(d.draf.jenis_data).to.eql('pemberian_pakan'); });", "pm.collectionVariables.set('drafPakanId', d.draf.id_draf);", "pm.collectionVariables.set('pesanTempId', d.daftar_pesan[0].id_pesan);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"pesan\": \"Beri pakan 5 kg pelet 781 kolam {{kodeKolamA}}\"\n}" },
+            "url": "{{baseUrl}}/chatbot/pesan"
+          }
+        },
+        {
+          "name": "POST Batalkan Draf Pakan Chatbot",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Batal draf chatbot 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.draf.status).to.eql('dibatalkan'); });"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/chatbot/batal/{{drafPakanId}}"
+          }
+        },
+        {
+          "name": "DELETE Hapus Pesan Chatbot (pesanTempId)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Hapus pesan chatbot 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/chatbot/pesan/{{pesanTempId}}"
+          }
+        },
+        {
+          "name": "POST Pesan Chatbot Panen (Belum Simpan Sebelum Konfirmasi)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const d = pm.response.json().data;", "pm.test('Chatbot panen menunggu_konfirmasi', () => { pm.response.to.have.status(200); pm.expect(d.draf.jenis_data).to.eql('panen'); pm.expect(d.data_tersimpan).to.eql(null); });", "pm.collectionVariables.set('drafPanenId', d.draf.id_draf);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"pesan\": \"Panen 300 kg harga 27000/kg 1100 ekor kolam {{kodeKolamA}}\"\n}" },
+            "url": "{{baseUrl}}/chatbot/pesan"
+          }
+        },
+        {
+          "name": "POST Konfirmasi Draf Panen Chatbot",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Konfirmasi panen chatbot 200', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().data.draf.status).to.eql('dikonfirmasi'); pm.expect(pm.response.json().data.data_tersimpan.jenis_data).to.eql('panen'); });"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/chatbot/konfirmasi/{{drafPanenId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "12. Sinkronisasi Offline (POST Kirim & GET Tarik)",
+      "item": [
+        {
+          "name": "POST Siapkan Siklus Aktif Untuk Uji Sinkronisasi",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Siklus sync siap 201', () => pm.response.to.have.status(201));", "pm.collectionVariables.set('siklusSyncId', pm.response.json().data.id_siklus);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_kolam\": {{kolamIdA}},\n  \"kode_siklus\": \"SIK-PM-03\",\n  \"nama_siklus\": \"Siklus Postman Sync\",\n  \"tanggal_mulai\": \"2027-06-01\",\n  \"jumlah_tebar_awal\": 1500,\n  \"berat_benih_awal_kg\": 15,\n  \"target_umur_panen_bulan\": 4,\n  \"status\": \"aktif\"\n}" },
+            "url": "{{baseUrl}}/siklus-budidaya"
+          }
+        },
+        {
+          "name": "POST Kirim Antrean Offline Biaya & Pakan",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["const h = pm.response.json().data.hasil;", "pm.test('Kirim sinkronisasi 200', () => { pm.response.to.have.status(200); pm.expect(h[0].status).to.eql('tersinkron'); pm.expect(h[1].status).to.eql('tersinkron'); });", "pm.collectionVariables.set('biayaSyncId', h[0].id_server);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"operasi\": [\n    {\n      \"uuid_perangkat\": \"{{uuidBiaya}}\",\n      \"jenis_entitas\": \"biaya_produksi\",\n      \"aksi\": \"buat\",\n      \"muatan\": {\n        \"id_siklus\": {{siklusSyncId}},\n        \"tanggal_biaya\": \"2027-06-02\",\n        \"kategori_biaya\": \"pakan\",\n        \"nama_item\": \"Pelet Sync\",\n        \"jumlah\": 10,\n        \"satuan\": \"kg\",\n        \"harga_satuan\": 11000\n      }\n    },\n    {\n      \"uuid_perangkat\": \"{{uuidPakan}}\",\n      \"jenis_entitas\": \"pemberian_pakan\",\n      \"aksi\": \"buat\",\n      \"muatan\": {\n        \"id_siklus\": {{siklusSyncId}},\n        \"tanggal_pemberian\": \"2027-06-03\",\n        \"waktu_pemberian\": \"08:00:00\",\n        \"jenis_pakan\": \"Pelet 781\",\n        \"jumlah_pakan_kg\": 3.5,\n        \"biaya_pakan\": 0\n      }\n    }\n  ]\n}" },
+            "url": "{{baseUrl}}/sinkronisasi/kirim"
+          }
+        },
+        {
+          "name": "POST Cegah Duplikasi UUID (diduplikasi)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Deduplikasi UUID', () => pm.expect(pm.response.json().data.hasil[0].status).to.eql('diduplikasi'));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"operasi\": [\n    {\n      \"uuid_perangkat\": \"{{uuidBiaya}}\",\n      \"jenis_entitas\": \"biaya_produksi\",\n      \"aksi\": \"buat\",\n      \"muatan\": {\n        \"id_siklus\": {{siklusSyncId}},\n        \"tanggal_biaya\": \"2027-06-02\",\n        \"kategori_biaya\": \"pakan\",\n        \"nama_item\": \"Pelet Sync\",\n        \"jumlah\": 10,\n        \"harga_satuan\": 11000\n      }\n    }\n  ]\n}" },
+            "url": "{{baseUrl}}/sinkronisasi/kirim"
+          }
+        },
+        {
+          "name": "POST Deteksi Konflik Versi (konflik)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Deteksi konflik versi', () => pm.expect(pm.response.json().data.hasil[0].status).to.eql('konflik'));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"operasi\": [\n    {\n      \"uuid_perangkat\": \"{{uuidBiaya}}\",\n      \"jenis_entitas\": \"biaya_produksi\",\n      \"aksi\": \"ubah\",\n      \"id_server\": {{biayaSyncId}},\n      \"versi_dasar\": 0,\n      \"muatan\": {\n        \"id_siklus\": {{siklusSyncId}},\n        \"tanggal_biaya\": \"2027-06-02\",\n        \"kategori_biaya\": \"pakan\",\n        \"nama_item\": \"Pelet Uji Konflik\",\n        \"jumlah\": 12,\n        \"satuan\": \"kg\",\n        \"harga_satuan\": 11000\n      }\n    }\n  ]\n}" },
+            "url": "{{baseUrl}}/sinkronisasi/kirim"
+          }
+        },
+        {
+          "name": "POST Resolusi Konflik (menang_perangkat)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Menang perangkat tersinkron', () => pm.expect(pm.response.json().data.hasil[0].status).to.eql('tersinkron'));"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"operasi\": [\n    {\n      \"uuid_perangkat\": \"{{uuidBiaya}}\",\n      \"jenis_entitas\": \"biaya_produksi\",\n      \"aksi\": \"ubah\",\n      \"id_server\": {{biayaSyncId}},\n      \"versi_dasar\": 0,\n      \"resolusi\": \"menang_perangkat\",\n      \"muatan\": {\n        \"id_siklus\": {{siklusSyncId}},\n        \"tanggal_biaya\": \"2027-06-02\",\n        \"kategori_biaya\": \"pakan\",\n        \"nama_item\": \"Pelet Menang Perangkat\",\n        \"jumlah\": 12,\n        \"satuan\": \"kg\",\n        \"harga_satuan\": 11000\n      }\n    }\n  ]\n}" },
+            "url": "{{baseUrl}}/sinkronisasi/kirim"
+          }
+        },
+        {
+          "name": "GET Tarik Snapshot Terbaru dari Server",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Tarik snapshot 200', () => pm.response.to.have.status(200));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenA}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/sinkronisasi/tarik"
+          }
+        }
+      ]
+    },
+    {
+      "name": "13. Keamanan & Isolasi Data (Anti-IDOR)",
+      "item": [
+        {
+          "name": "POST Register Pengguna B (uci.2@fishy.id)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Register Pengguna B 201 atau 422 jika sudah ada', () => pm.expect([201, 422]).to.include(pm.response.code));", "const j = pm.response.json();", "if (pm.response.code === 201 && j.data && j.data.token) { pm.collectionVariables.set('tokenB', j.data.token); }"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nama\": \"Pembudidaya Postman B\",\n  \"email\": \"{{emailB}}\",\n  \"kata_sandi\": \"{{password}}\"\n}" },
+            "url": "{{baseUrl}}/autentikasi/daftar"
+          }
+        },
+        {
+          "name": "POST Login Pengguna B (Ambil Token B)",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Login Pengguna B 200', () => pm.response.to.have.status(200));", "pm.collectionVariables.set('tokenB', pm.response.json().data.token);"] } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{emailB}}\",\n  \"kata_sandi\": \"{{password}}\"\n}" },
+            "url": "{{baseUrl}}/autentikasi/masuk"
+          }
+        },
+        {
+          "name": "GET Pengguna B Ditolak Lihat Lokasi Pengguna A",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('IDOR lokasi ditolak', () => pm.expect([403, 404]).to.include(pm.response.code));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenB}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/lokasi-budidaya/{{lokasiIdA}}"
+          }
+        },
+        {
+          "name": "GET Pengguna B Ditolak Akses Kolam Pengguna A",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('IDOR kolam ditolak', () => pm.expect([403, 404]).to.include(pm.response.code));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenB}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/kolam/{{kolamIdA}}"
+          }
+        },
+        {
+          "name": "PUT Pengguna B Ditolak Ubah Siklus Pengguna A",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('IDOR siklus ditolak', () => pm.expect([403, 404]).to.include(pm.response.code));"] } }],
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenB}}" }, { "key": "Content-Type", "value": "application/json" }, { "key": "Accept", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"id_kolam\": {{kolamIdA}},\n  \"kode_siklus\": \"HACK01\",\n  \"nama_siklus\": \"Hack Siklus\",\n  \"tanggal_mulai\": \"2027-01-01\",\n  \"jumlah_tebar_awal\": 100,\n  \"target_umur_panen_bulan\": 4,\n  \"status\": \"aktif\"\n}" },
+            "url": "{{baseUrl}}/siklus-budidaya/{{siklusIdA}}"
+          }
+        },
+        {
+          "name": "DELETE Pengguna B Ditolak Hapus Biaya Pengguna A",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('IDOR biaya ditolak', () => pm.expect([403, 404]).to.include(pm.response.code));"] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenB}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/biaya-produksi/{{biayaIdA}}"
+          }
+        },
+        {
+          "name": "DELETE Pengguna B Ditolak Hapus Pakan Pengguna A",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('IDOR pakan ditolak', () => pm.expect([403, 404]).to.include(pm.response.code));"] } }],
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenB}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/pemberian-pakan/{{pakanIdA}}"
+          }
+        },
+        {
+          "name": "GET Pengguna B Ditolak Akses Panen Pengguna A",
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('IDOR panen ditolak', () => pm.expect([403, 404]).to.include(pm.response.code));"] } }],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{tokenB}}" }, { "key": "Accept", "value": "application/json" }],
+            "url": "{{baseUrl}}/panen/{{panenIdA}}"
+          }
+        }
+      ]
+    }
+  ]
+}
