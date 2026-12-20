@@ -130,7 +130,6 @@ class DasborDanLaporanTest extends TestCase
         // Total pendapatan = 14.000.000
         // Keuntungan = 14.000.000 - 8.700.000 = 5.300.000
         // HPP/kg = 8.700.000 / 500 = 17.400
-        // FCR = 600 / 500 = 1.2
         $res = $this->withHeaders($ctx['headers'])->getJson('/api/dasbor/ringkasan')
             ->assertStatus(200)
             ->assertJsonPath('data.total_lokasi', 1)
@@ -143,22 +142,22 @@ class DasborDanLaporanTest extends TestCase
             ->assertJsonPath('data.total_pendapatan', 14000000)
             ->assertJsonPath('data.keuntungan', 5300000)
             ->assertJsonPath('data.hpp_per_kg', 17400)
-            ->assertJsonPath('data.estimasi_fcr', 1.2)
             ->assertJsonPath('data.tanggal_estimasi_panen', '2027-04-01');
 
         $data = $res->json('data');
         $this->assertArrayNotHasKey('growth_series', $data);
         $this->assertArrayNotHasKey('mortalities', $data);
         $this->assertArrayNotHasKey('total_sales_revenue', $data);
+        $this->assertArrayNotHasKey('estimasi_fcr', $data);
+        $this->assertArrayNotHasKey('fcr_tersedia', $data);
         $this->assertCount(2, $data['ringkasan_kinerja_kolam']);
 
-        // Filter khusus kolam 2 (belum panen) -> HPP dan FCR harus null + ada catatan metrik
+        // Filter khusus kolam 2 (belum panen) -> HPP harus null + ada catatan metrik
         $filterKolam2 = $this->withHeaders($ctx['headers'])
             ->getJson("/api/dasbor/ringkasan?id_kolam={$ctx['id_kolam2']}")
             ->assertStatus(200)
             ->assertJsonPath('data.total_biaya_produksi', 1500000)
-            ->assertJsonPath('data.hpp_per_kg', null)
-            ->assertJsonPath('data.estimasi_fcr', null);
+            ->assertJsonPath('data.hpp_per_kg', null);
 
         $this->assertNotEmpty($filterKolam2->json('data.catatan_metrik'));
     }
@@ -183,11 +182,12 @@ class DasborDanLaporanTest extends TestCase
         $this->assertArrayNotHasKey('sales', $laporanSemua->json('data'));
 
         // Uji perbandingan siklus dengan filter id_kolam
-        $this->withHeaders($h)->getJson("/api/siklus-budidaya/perbandingan?id_kolam={$ctx['id_kolam1']}")
+        $perbandingan = $this->withHeaders($h)->getJson("/api/siklus-budidaya/perbandingan?id_kolam={$ctx['id_kolam1']}")
             ->assertStatus(200)
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.hpp_per_kg', 14400)
-            ->assertJsonPath('data.0.estimasi_fcr', 1.2);
+            ->json('data.0');
+        $this->assertArrayNotHasKey('estimasi_fcr', $perbandingan);
 
         // Uji filter tanggal pada laporan biaya
         $this->withHeaders($h)->getJson('/api/laporan?jenis_laporan=biaya&tanggal_mulai=2026-10-01&tanggal_selesai=2026-11-30')
@@ -207,5 +207,60 @@ class DasborDanLaporanTest extends TestCase
         $this->withHeaders($h)->getJson('/api/siklus-budidaya/perbandingan')
             ->assertStatus(403)
             ->assertJsonPath('kesalahan.kode.0', 'PAKET_PREMIUM_DIPERLUKAN');
+    }
+
+    public function test_ringkasan_dasbor_jumlah_query_optimal(): void
+    {
+        $ctx = $this->siapkanDataBudidaya('query.dasbor@fishyid.test');
+
+        \Illuminate\Support\Facades\DB::flushQueryLog();
+        \Illuminate\Support\Facades\DB::enableQueryLog();
+
+        $res = $this->withHeaders($ctx['headers'])
+            ->getJson('/api/dasbor/ringkasan')
+            ->assertStatus(200);
+
+        $queries = \Illuminate\Support\Facades\DB::getQueryLog();
+        \Illuminate\Support\Facades\DB::disableQueryLog();
+
+        // Sebelum optimasi: ~30+ query Eloquent/whereHas bersarang. Setelah optimasi: <= 12 query (JOIN + UNION ALL).
+        $this->assertLessThanOrEqual(
+            12,
+            count($queries),
+            'Jumlah query ringkasan dasbor terlalu banyak: ' . count($queries)
+        );
+        $this->assertNotEmpty($res->json('data.aktivitas_terkini'));
+    }
+
+    public function test_perbandingan_siklus_query_terkonsolidasi_dan_terisolasi_pengguna(): void
+    {
+        $ctx = $this->siapkanDataBudidaya('perbandingan.query@fishyid.test');
+        $other = $this->siapkanDataBudidaya('perbandingan.lain@fishyid.test');
+
+        \Illuminate\Support\Facades\DB::flushQueryLog();
+        \Illuminate\Support\Facades\DB::enableQueryLog();
+
+        $res = $this->withHeaders($ctx['headers'])
+            ->getJson("/api/siklus-budidaya/perbandingan?daftar_id_siklus={$ctx['id_siklus1']},{$ctx['id_siklus2']},{$other['id_siklus1']}")
+            ->assertStatus(200)
+            ->assertJsonCount(2, 'data');
+
+        $queries = \Illuminate\Support\Facades\DB::getQueryLog();
+        \Illuminate\Support\Facades\DB::disableQueryLog();
+
+        // Sebelum optimasi: 7 query HTTP (auth pengguna + langganan + count kolam + siklus + biaya + pakan + panen).
+        // Setelah optimasi: <= 3 query HTTP (1 auth pengguna + 1 cek langganan tanpa count kolam + 1 SQL terkonsolidasi).
+        $this->assertLessThanOrEqual(
+            3,
+            count($queries),
+            'Jumlah query perbandingan siklus melebihi batas: ' . count($queries)
+        );
+
+        $data = collect($res->json('data'))->keyBy('id_siklus');
+        $this->assertFalse($data->has($other['id_siklus1']), 'Data siklus pengguna lain tidak boleh ikut terbaca.');
+        $this->assertSame(7200000, (int) round((float) $data[$ctx['id_siklus1']]['total_biaya_produksi']));
+        $this->assertSame(14400, (int) round((float) $data[$ctx['id_siklus1']]['hpp_per_kg']));
+        $this->assertSame(1500000, (int) round((float) $data[$ctx['id_siklus2']]['total_biaya_produksi']));
+        $this->assertNull($data[$ctx['id_siklus2']]['hpp_per_kg']);
     }
 }

@@ -11,9 +11,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -28,6 +32,10 @@ import androidx.compose.ui.unit.dp
 import com.example.fishid.ui.theme.NilaBluePrimary
 import com.example.fishid.ui.theme.NilaGreenSecondary
 
+private val BAR_CORNER_RADIUS = CornerRadius(12f, 12f)
+private val LINE_GRID_COLOR = Color(0xFFE2E8F0)
+
+@Immutable
 data class BarDatum(
     val label: String,
     val value: Double,
@@ -35,6 +43,7 @@ data class BarDatum(
     val color: Color = NilaBluePrimary
 )
 
+@Immutable
 data class GroupedBarDatum(
     val label: String,
     val primaryLabel: String,
@@ -48,6 +57,7 @@ data class GroupedBarDatum(
     val summaryText: String
 )
 
+@Immutable
 data class LineDatum(
     val label: String,
     val value: Double
@@ -76,52 +86,56 @@ fun NilaBarChartCard(
             )
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (items.isEmpty() || items.all { it.value <= 0.0 }) {
+            val hasData = remember(items) { items.isNotEmpty() && items.any { it.value > 0.0 } }
+            if (!hasData) {
                 Text(
                     text = "Belum ada data untuk ditampilkan pada grafik.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                val maxVal = (items.maxOfOrNull { it.value } ?: 1.0).coerceAtLeast(1.0)
+                val maxVal = remember(items) { (items.maxOfOrNull { it.value } ?: 1.0).coerceAtLeast(1.0) }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items.forEach { datum ->
-                        val ratio = if (datum.value <= 0.0) 0f else (datum.value / maxVal).toFloat().coerceIn(0.03f, 1f)
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = datum.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = datum.formattedValue,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = datum.color
-                                )
-                            }
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(10.dp)
-                            ) {
-                                drawRoundRect(
-                                    color = datum.color.copy(alpha = 0.12f),
-                                    size = size,
-                                    cornerRadius = CornerRadius(12f, 12f)
-                                )
-                                drawRoundRect(
-                                    color = datum.color,
-                                    size = Size(size.width * ratio, size.height),
-                                    cornerRadius = CornerRadius(12f, 12f)
-                                )
+                        key(datum.label) {
+                            val ratio = if (datum.value <= 0.0) 0f else (datum.value / maxVal).toFloat().coerceIn(0.03f, 1f)
+                            val trackColor = remember(datum.color) { datum.color.copy(alpha = 0.12f) }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = datum.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = datum.formattedValue,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = datum.color
+                                    )
+                                }
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(10.dp)
+                                ) {
+                                    drawRoundRect(
+                                        color = trackColor,
+                                        size = size,
+                                        cornerRadius = BAR_CORNER_RADIUS
+                                    )
+                                    drawRoundRect(
+                                        color = datum.color,
+                                        size = Size(size.width * ratio, size.height),
+                                        cornerRadius = BAR_CORNER_RADIUS
+                                    )
+                                }
                             }
                         }
                     }
@@ -156,7 +170,10 @@ fun NilaComparisonBarChartCard(
             )
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (items.isEmpty() || items.all { it.primaryValue <= 0.0 && it.secondaryValue <= 0.0 }) {
+            val hasData = remember(items) {
+                items.isNotEmpty() && items.any { it.primaryValue > 0.0 || it.secondaryValue > 0.0 }
+            }
+            if (!hasData) {
                 Text(
                     text = "Belum ada data untuk ditampilkan pada grafik.",
                     style = MaterialTheme.typography.bodySmall,
@@ -178,77 +195,83 @@ fun NilaComparisonBarChartCard(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
 
-                val maxVal = items.maxOf { maxOf(it.primaryValue, it.secondaryValue) }.coerceAtLeast(1.0)
+                val maxVal = remember(items) {
+                    items.maxOf { maxOf(it.primaryValue, it.secondaryValue) }.coerceAtLeast(1.0)
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items.forEach { datum ->
-                        val pRatio = if (datum.primaryValue <= 0.0) 0f else (datum.primaryValue / maxVal).toFloat().coerceIn(0.03f, 1f)
-                        val sRatio = if (datum.secondaryValue <= 0.0) 0f else (datum.secondaryValue / maxVal).toFloat().coerceIn(0.03f, 1f)
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = datum.label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
+                        key(datum.label) {
+                            val pRatio = if (datum.primaryValue <= 0.0) 0f else (datum.primaryValue / maxVal).toFloat().coerceIn(0.03f, 1f)
+                            val sRatio = if (datum.secondaryValue <= 0.0) 0f else (datum.secondaryValue / maxVal).toFloat().coerceIn(0.03f, 1f)
+                            val primaryTrackColor = remember(datum.primaryColor) { datum.primaryColor.copy(alpha = 0.12f) }
+                            val secondaryTrackColor = remember(datum.secondaryColor) { datum.secondaryColor.copy(alpha = 0.12f) }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "${datum.primaryLabel}: ${datum.primaryFormatted}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = datum.primaryColor,
-                                    fontWeight = FontWeight.SemiBold
+                                    text = datum.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = "${datum.secondaryLabel}: ${datum.secondaryFormatted}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = datum.secondaryColor,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                            ) {
-                                drawRoundRect(
-                                    color = datum.primaryColor.copy(alpha = 0.12f),
-                                    size = size,
-                                    cornerRadius = CornerRadius(12f, 12f)
-                                )
-                                if (pRatio > 0f) {
-                                    drawRoundRect(
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "${datum.primaryLabel}: ${datum.primaryFormatted}",
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = datum.primaryColor,
-                                        size = Size(size.width * pRatio, size.height),
-                                        cornerRadius = CornerRadius(12f, 12f)
+                                        fontWeight = FontWeight.SemiBold
                                     )
-                                }
-                            }
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                            ) {
-                                drawRoundRect(
-                                    color = datum.secondaryColor.copy(alpha = 0.12f),
-                                    size = size,
-                                    cornerRadius = CornerRadius(12f, 12f)
-                                )
-                                if (sRatio > 0f) {
-                                    drawRoundRect(
+                                    Text(
+                                        text = "${datum.secondaryLabel}: ${datum.secondaryFormatted}",
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = datum.secondaryColor,
-                                        size = Size(size.width * sRatio, size.height),
-                                        cornerRadius = CornerRadius(12f, 12f)
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                ) {
+                                    drawRoundRect(
+                                        color = primaryTrackColor,
+                                        size = size,
+                                        cornerRadius = BAR_CORNER_RADIUS
+                                    )
+                                    if (pRatio > 0f) {
+                                        drawRoundRect(
+                                            color = datum.primaryColor,
+                                            size = Size(size.width * pRatio, size.height),
+                                            cornerRadius = BAR_CORNER_RADIUS
+                                        )
+                                    }
+                                }
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(8.dp)
+                                ) {
+                                    drawRoundRect(
+                                        color = secondaryTrackColor,
+                                        size = size,
+                                        cornerRadius = BAR_CORNER_RADIUS
+                                    )
+                                    if (sRatio > 0f) {
+                                        drawRoundRect(
+                                            color = datum.secondaryColor,
+                                            size = Size(size.width * sRatio, size.height),
+                                            cornerRadius = BAR_CORNER_RADIUS
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = datum.summaryText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            Text(
-                                text = datum.summaryText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }
@@ -289,9 +312,12 @@ fun NilaLineChartCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                val minVal = points.minOf { it.value }
-                val maxVal = points.maxOf { it.value }
-                val range = (maxVal - minVal).takeIf { it > 0.0 } ?: 1.0
+                val (minVal, maxVal, range) = remember(points) {
+                    val minV = points.minOf { it.value }
+                    val maxV = points.maxOf { it.value }
+                    val r = (maxV - minV).takeIf { it > 0.0 } ?: 1.0
+                    Triple(minV, maxV, r)
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -311,67 +337,73 @@ fun NilaLineChartCard(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
 
-                Canvas(
+                Spacer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(150.dp)
-                ) {
-                    val padX = 18f
-                    val padY = 18f
-                    val chartW = (size.width - padX * 2).coerceAtLeast(1f)
-                    val chartH = (size.height - padY * 2).coerceAtLeast(1f)
+                        .drawWithCache {
+                            val padX = 18f
+                            val padY = 18f
+                            val chartW = (size.width - padX * 2).coerceAtLeast(1f)
+                            val chartH = (size.height - padY * 2).coerceAtLeast(1f)
 
-                    for (i in 0..3) {
-                        val y = padY + (chartH / 3f) * i
-                        drawLine(
-                            color = Color(0xFFE2E8F0),
-                            start = Offset(padX, y),
-                            end = Offset(size.width - padX, y),
-                            strokeWidth = 2f
-                        )
-                    }
+                            val coords = points.mapIndexed { idx, pt ->
+                                val x = if (points.size == 1) {
+                                    padX + chartW / 2f
+                                } else {
+                                    padX + (chartW * idx / (points.size - 1).toFloat())
+                                }
+                                val normY = ((pt.value - minVal) / range).toFloat()
+                                val y = padY + chartH * (1f - normY)
+                                Offset(x, y)
+                            }
 
-                    val coords = points.mapIndexed { idx, pt ->
-                        val x = if (points.size == 1) {
-                            padX + chartW / 2f
-                        } else {
-                            padX + (chartW * idx / (points.size - 1).toFloat())
-                        }
-                        val normY = ((pt.value - minVal) / range).toFloat()
-                        val y = padY + chartH * (1f - normY)
-                        Offset(x, y)
-                    }
+                            val fillPath = if (coords.size > 1) {
+                                Path().apply {
+                                    moveTo(coords.first().x, padY + chartH)
+                                    coords.forEach { lineTo(it.x, it.y) }
+                                    lineTo(coords.last().x, padY + chartH)
+                                    close()
+                                }
+                            } else {
+                                null
+                            }
 
-                    if (coords.size > 1) {
-                        val fillPath = Path().apply {
-                            moveTo(coords.first().x, padY + chartH)
-                            coords.forEach { lineTo(it.x, it.y) }
-                            lineTo(coords.last().x, padY + chartH)
-                            close()
-                        }
-                        drawPath(
-                            path = fillPath,
-                            brush = Brush.verticalGradient(
+                            val linePath = if (coords.size > 1) {
+                                Path().apply {
+                                    moveTo(coords.first().x, coords.first().y)
+                                    coords.drop(1).forEach { lineTo(it.x, it.y) }
+                                }
+                            } else {
+                                null
+                            }
+
+                            val fillBrush = Brush.verticalGradient(
                                 colors = listOf(lineColor.copy(alpha = 0.2f), Color.Transparent)
                             )
-                        )
+                            val lineStroke = Stroke(width = 6f, cap = StrokeCap.Round)
 
-                        val linePath = Path().apply {
-                            moveTo(coords.first().x, coords.first().y)
-                            coords.drop(1).forEach { lineTo(it.x, it.y) }
+                            onDrawBehind {
+                                for (i in 0..3) {
+                                    val y = padY + (chartH / 3f) * i
+                                    drawLine(
+                                        color = LINE_GRID_COLOR,
+                                        start = Offset(padX, y),
+                                        end = Offset(size.width - padX, y),
+                                        strokeWidth = 2f
+                                    )
+                                }
+                                if (fillPath != null && linePath != null) {
+                                    drawPath(path = fillPath, brush = fillBrush)
+                                    drawPath(path = linePath, color = lineColor, style = lineStroke)
+                                }
+                                coords.forEach { pt ->
+                                    drawCircle(color = Color.White, radius = 9f, center = pt)
+                                    drawCircle(color = NilaBluePrimary, radius = 6f, center = pt)
+                                }
+                            }
                         }
-                        drawPath(
-                            path = linePath,
-                            color = lineColor,
-                            style = Stroke(width = 6f, cap = StrokeCap.Round)
-                        )
-                    }
-
-                    coords.forEach { pt ->
-                        drawCircle(color = Color.White, radius = 9f, center = pt)
-                        drawCircle(color = NilaBluePrimary, radius = 6f, center = pt)
-                    }
-                }
+                )
 
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(

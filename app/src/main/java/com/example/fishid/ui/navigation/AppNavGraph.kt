@@ -53,11 +53,14 @@ import com.example.fishid.ui.screens.dashboard.DashboardScreen
 import com.example.fishid.ui.screens.dashboard.DashboardViewModel
 import com.example.fishid.ui.screens.developer.DeveloperScreen
 import com.example.fishid.ui.screens.farm.FarmManagementScreen
+import com.example.fishid.ui.screens.farm.FarmMutationKind
 import com.example.fishid.ui.screens.farm.FarmSubTab
 import com.example.fishid.ui.screens.farm.FarmViewModel
 import com.example.fishid.ui.screens.notes.CatatanScreen
 import com.example.fishid.ui.screens.notes.CatatanSubTab
+import com.example.fishid.ui.screens.operations.HarvestMutationEffect
 import com.example.fishid.ui.screens.operations.OperationsViewModel
+import com.example.fishid.ui.screens.operations.OpsSubTab
 import com.example.fishid.ui.screens.profile.EditProfileScreen
 import com.example.fishid.ui.screens.profile.ProfileScreen
 import com.example.fishid.ui.screens.profile.ProfileViewModel
@@ -102,7 +105,9 @@ private data class MenuHistoryEntry(
 fun AppNavGraph(
     tokenManager: TokenManager,
     authRepository: AuthRepository,
-    nilaRepository: NilaRepository
+    nilaRepository: NilaRepository,
+    onSessionStarted: () -> Unit = {},
+    onSessionEnded: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val coroutineScope = rememberCoroutineScope()
@@ -114,11 +119,13 @@ fun AppNavGraph(
     var activeSubscription by remember(sessionNonce) {
         mutableStateOf<SubscriptionSummaryDto?>(tokenManager.getCachedSubscription())
     }
+    var externalRecordNonce by remember(sessionNonce) { mutableIntStateOf(0) }
 
     fun performLogout() {
         coroutineScope.launch {
             authRepository.logout()
             activeSubscription = null
+            onSessionEnded()
             navController.navigate(Routes.AUTH) {
                 popUpTo(navController.graph.id) { inclusive = true }
             }
@@ -186,6 +193,7 @@ fun AppNavGraph(
                 },
                 onAuthenticated = {
                     sessionNonce += 1
+                    onSessionStarted()
                     navController.navigate(Routes.MAIN) {
                         popUpTo(Routes.AUTH) { inclusive = true }
                     }
@@ -200,65 +208,178 @@ fun AppNavGraph(
             val context = LocalContext.current
             val profileVm = activeProfileVm ?: remember { ProfileViewModel(authRepository, tokenManager) }
             val dashboardVm = remember { DashboardViewModel(nilaRepository) }
-            val farmVm = remember { FarmViewModel(nilaRepository) }
-            val costVm = remember { CostViewModel(nilaRepository) }
-            val opsVm = remember { OperationsViewModel(nilaRepository) }
-            val reportVm = remember { ReportViewModel(nilaRepository) }
+            val farmVm = remember { FarmViewModel(nilaRepository, autoLoad = false) }
+            val costVm = remember { CostViewModel(nilaRepository, autoLoad = false) }
+            val opsVm = remember { OperationsViewModel(nilaRepository, autoLoad = false) }
+            val reportVm = remember { ReportViewModel(nilaRepository, autoLoad = false) }
 
             val syncStatus by nilaRepository.syncManager.syncState.collectAsState()
 
-            fun refreshAllScreens() {
-                dashboardVm.refreshAll()
-                farmVm.refreshAll()
-                costVm.refresh()
-                opsVm.refreshAll()
-                reportVm.refreshAll()
-                coroutineScope.launch {
+            var currentTab by remember { mutableStateOf(MainTab.DASHBOARD) }
+            var farmSubTab by remember { mutableStateOf(FarmSubTab.PONDS) }
+            var catatanSubTab by remember { mutableStateOf(CatatanSubTab.COSTS) }
+            var subscriptionDirty by remember { mutableStateOf(false) }
+            var lastAppliedExternalNonce by remember { mutableIntStateOf(externalRecordNonce) }
+
+            val currentTabState = rememberUpdatedState(currentTab)
+            val farmSubTabState = rememberUpdatedState(farmSubTab)
+            val catatanSubTabState = rememberUpdatedState(catatanSubTab)
+
+            fun markAllTabsDirty() {
+                dashboardVm.markDirty(includeSupporting = true)
+                farmVm.markDirty(fullRefresh = true)
+                costVm.markDirty(includeSupporting = true)
+                opsVm.markDirty(feedings = true, harvests = true, supporting = true)
+                reportVm.markDirty(includeSupporting = true)
+                subscriptionDirty = true
+            }
+
+            fun refreshCurrentVisibleTab(includeSubscription: Boolean = false, silent: Boolean = false) {
+                when (currentTabState.value) {
+                    MainTab.DASHBOARD -> dashboardVm.refreshIfStale(silent = silent)
+                    MainTab.FARM -> farmVm.refreshIfNeeded(farmSubTabState.value, silent = silent)
+                    MainTab.NOTES -> when (catatanSubTabState.value) {
+                        CatatanSubTab.COSTS -> costVm.refreshIfDirty(silent = silent)
+                        CatatanSubTab.FEEDING -> opsVm.refreshIfDirty(OpsSubTab.FEEDING, silent = silent)
+                        CatatanSubTab.HARVEST -> opsVm.refreshIfDirty(OpsSubTab.HARVEST, silent = silent)
+                    }
+                    MainTab.REPORTS -> reportVm.refreshIfNeeded(silent = silent)
+                }
+                if (includeSubscription) {
+                    subscriptionDirty = false
+                    coroutineScope.launch {
+                        nilaRepository.getSubscriptionOverview().onSuccess { activeSubscription = it.subscription }
+                    }
+                }
+            }
+
+            LaunchedEffect(externalRecordNonce) {
+                if (externalRecordNonce > lastAppliedExternalNonce) {
+                    lastAppliedExternalNonce = externalRecordNonce
+                    markAllTabsDirty()
+                    refreshCurrentVisibleTab()
+                }
+            }
+
+            LaunchedEffect(currentTab) {
+                if (subscriptionDirty && (currentTab == MainTab.DASHBOARD || currentTab == MainTab.FARM)) {
+                    subscriptionDirty = false
                     nilaRepository.getSubscriptionOverview().onSuccess { activeSubscription = it.subscription }
                 }
             }
 
-            fun refreshAggregatesAfterMutation() {
-                dashboardVm.refreshAll()
-                reportVm.refreshAll()
-                costVm.refresh()
-                opsVm.refreshAll()
-                coroutineScope.launch {
-                    nilaRepository.getSubscriptionOverview().onSuccess { activeSubscription = it.subscription }
+            var lastHandledSyncSeq by remember { mutableLongStateOf(nilaRepository.syncManager.syncCompletedSeq.value) }
+            LaunchedEffect(nilaRepository.syncManager) {
+                nilaRepository.syncManager.syncCompletedSeq.collect { seq ->
+                    if (seq > lastHandledSyncSeq) {
+                        lastHandledSyncSeq = seq
+                        val subWasDirty = subscriptionDirty
+                        markAllTabsDirty()
+                        subscriptionDirty = subWasDirty
+                        profileVm.markDirty()
+                        refreshCurrentVisibleTab(includeSubscription = subWasDirty)
+                        if (!profileVm.profileError.isNullOrBlank()) {
+                            profileVm.refreshIfStale()
+                        }
+                    }
                 }
             }
 
             LaunchedEffect(Unit) {
-                nilaRepository.syncManager.onSyncCompletedCallback = {
-                    coroutineScope.launch { refreshAllScreens() }
+                profileVm.onProfileUpdated = { updatedUser ->
+                    updatedUser.subscription?.let { activeSubscription = it }
                 }
-                farmVm.onDataChanged = { refreshAggregatesAfterMutation() }
+                farmVm.onFarmMutation = { kind ->
+                    costVm.updateSupportingData(farmVm.locations, farmVm.ponds, farmVm.cycles)
+                    opsVm.updateSupportingData(farmVm.locations, farmVm.ponds, farmVm.cycles)
+                    reportVm.updateSupportingData(farmVm.locations, farmVm.ponds, farmVm.cycles)
+                    dashboardVm.markDirty(includeSupporting = true)
+                    reportVm.markDirty(includeSupporting = true)
+                    costVm.markDirty(includeSupporting = false)
+                    opsVm.markDirty(feedings = true, harvests = true, supporting = false)
+                    if (kind == FarmMutationKind.POND) {
+                        subscriptionDirty = true
+                        if (farmVm.filterLocationId == null && farmVm.searchQuery.isBlank()) {
+                            activeSubscription = activeSubscription?.copy(pondsUsed = farmVm.ponds.size)
+                        }
+                    }
+                }
                 costVm.onDataChanged = {
-                    dashboardVm.refreshAll()
-                    reportVm.refreshAll()
+                    dashboardVm.markDirty(includeSupporting = false)
+                    reportVm.markDirty(includeSupporting = false)
+                    farmVm.markComparisonsDirty()
                 }
                 opsVm.onDataChanged = {
-                    dashboardVm.refreshAll()
-                    reportVm.refreshAll()
+                    dashboardVm.markDirty(includeSupporting = false)
+                    reportVm.markDirty(includeSupporting = false)
+                    farmVm.markComparisonsDirty()
                 }
+                opsVm.onHarvestMutation = { effect ->
+                    when (effect) {
+                        is HarvestMutationEffect.Saved -> {
+                            val h = effect.harvest
+                            if (!effect.isEdit) {
+                                farmVm.applyExternalHarvestChange(
+                                    cycleId = h.cycleId,
+                                    pondId = h.pondId,
+                                    cycleStatus = h.cycleStatus ?: "dipanen",
+                                    pondStatus = h.pondStatus ?: "kosong",
+                                    endDate = h.harvestDate,
+                                    activeCycleCode = null
+                                )
+                            } else {
+                                farmVm.markDirty(fullRefresh = false)
+                            }
+                        }
+                        is HarvestMutationEffect.Deleted -> {
+                            val h = effect.harvest
+                            if (h != null) {
+                                farmVm.applyExternalHarvestChange(
+                                    cycleId = h.cycleId,
+                                    pondId = h.pondId,
+                                    cycleStatus = "aktif",
+                                    pondStatus = "aktif",
+                                    endDate = null,
+                                    activeCycleCode = h.cycleCode
+                                )
+                            } else {
+                                farmVm.markDirty(fullRefresh = true)
+                            }
+                        }
+                    }
+                    farmVm.markComparisonsDirty()
+                    costVm.updateSupportingData(farmVm.locations, farmVm.ponds, farmVm.cycles)
+                    dashboardVm.markDirty(includeSupporting = true)
+                    reportVm.markDirty(includeSupporting = true)
+                }
+                onSessionStarted()
                 nilaRepository.getSubscriptionOverview().onSuccess { activeSubscription = it.subscription }
-                nilaRepository.syncManager.triggerSyncAsync()
+                nilaRepository.syncManager.triggerStartupSyncIfNeeded()
             }
 
             val lifecycleOwner = LocalLifecycleOwner.current
+            var hasBackgrounded by remember { mutableStateOf(false) }
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_RESUME) {
-                        nilaRepository.syncManager.retryIfPendingOrErrored()
+                    when (event) {
+                        Lifecycle.Event.ON_STOP -> {
+                            hasBackgrounded = true
+                        }
+                        Lifecycle.Event.ON_RESUME -> {
+                            if (hasBackgrounded) {
+                                hasBackgrounded = false
+                                nilaRepository.syncManager.onAppForegrounded()
+                                refreshCurrentVisibleTab(includeSubscription = subscriptionDirty)
+                                profileVm.refreshIfStale(maxAgeMs = 30_000L)
+                            }
+                        }
+                        else -> Unit
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
-            var currentTab by remember { mutableStateOf(MainTab.DASHBOARD) }
-            var farmSubTab by remember { mutableStateOf(FarmSubTab.PONDS) }
-            var catatanSubTab by remember { mutableStateOf(CatatanSubTab.COSTS) }
             val menuBackStack = remember { mutableStateListOf<MenuHistoryEntry>() }
             var lastBackPressTime by remember { mutableLongStateOf(0L) }
 
@@ -380,10 +501,16 @@ fun AppNavGraph(
                                 userName = profileVm.user.name.ifBlank { tokenManager.getUserName() },
                                 userAvatarBytes = profileVm.avatarBytes,
                                 currentBaseUrl = tokenManager.getBaseUrl(),
-                                onSaveBaseUrl = { tokenManager.saveBaseUrl(it) },
+                                onSaveBaseUrl = { newUrl ->
+                                    tokenManager.saveBaseUrl(newUrl)
+                                    profileVm.onServerConfigChanged()
+                                    markAllTabsDirty()
+                                },
                                 isEmulator = tokenManager.isEmulatorDevice(),
                                 onResetBaseUrl = {
                                     tokenManager.resetBaseUrlToAuto()
+                                    profileVm.onServerConfigChanged()
+                                    markAllTabsDirty()
                                     tokenManager.getBaseUrl()
                                 },
                                 syncStatus = syncStatus,
@@ -439,10 +566,16 @@ fun AppNavGraph(
                                 userName = profileVm.user.name.ifBlank { tokenManager.getUserName() },
                                 userAvatarBytes = profileVm.avatarBytes,
                                 currentBaseUrl = tokenManager.getBaseUrl(),
-                                onSaveBaseUrl = { tokenManager.saveBaseUrl(it) },
+                                onSaveBaseUrl = { newUrl ->
+                                    tokenManager.saveBaseUrl(newUrl)
+                                    profileVm.onServerConfigChanged()
+                                    markAllTabsDirty()
+                                },
                                 isEmulator = tokenManager.isEmulatorDevice(),
                                 onResetBaseUrl = {
                                     tokenManager.resetBaseUrlToAuto()
+                                    profileVm.onServerConfigChanged()
+                                    markAllTabsDirty()
                                     tokenManager.getBaseUrl()
                                 },
                                 syncStatus = syncStatus,
@@ -516,19 +649,22 @@ fun AppNavGraph(
                 viewModel = chatbotVm,
                 onBack = { navController.popBackStack() },
                 onOpenSubscription = { navController.navigate(Routes.SUBSCRIPTION) },
-                onRecordSaved = {
-                    nilaRepository.syncManager.triggerSyncAsync(notifyWhenEmpty = true)
-                }
+                onRecordSaved = { externalRecordNonce += 1 }
             )
         }
 
         composable(Routes.SUBSCRIPTION) {
             val subVm = remember { SubscriptionViewModel(nilaRepository, authRepository, tokenManager) }
+            val initialSubscription = remember { tokenManager.getCachedSubscription() }
             DisposableEffect(Unit) {
                 onDispose {
-                    activeSubscription = tokenManager.getCachedSubscription()
-                    activeProfileVm?.refreshFromCache()
-                    nilaRepository.syncManager.triggerSyncAsync(notifyWhenEmpty = true)
+                    val latestSubscription = tokenManager.getCachedSubscription()
+                    if (latestSubscription != initialSubscription) {
+                        activeSubscription = latestSubscription
+                        activeProfileVm?.refreshFromCache()
+                        externalRecordNonce += 1
+                    }
+                    nilaRepository.syncManager.retryIfPendingOrErrored()
                 }
             }
             SubscriptionScreen(
@@ -539,19 +675,40 @@ fun AppNavGraph(
 
         composable(Routes.PROFILE) {
             val profileVm = activeProfileVm ?: remember { ProfileViewModel(authRepository, tokenManager) }
+            val profileSyncStatus by nilaRepository.syncManager.syncState.collectAsState()
+            var showProfileConflictDialog by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) {
-                profileVm.loadProfile()
-                nilaRepository.getSubscriptionOverview().onSuccess { activeSubscription = it.subscription }
+                if (activeSubscription == null) {
+                    nilaRepository.getSubscriptionOverview().onSuccess { activeSubscription = it.subscription }
+                }
+            }
+            LaunchedEffect(profileVm.user.subscription) {
+                profileVm.user.subscription?.let { activeSubscription = it }
             }
             ProfileScreen(
                 viewModel = profileVm,
-                subscription = activeSubscription,
+                subscription = profileVm.user.subscription ?: activeSubscription,
+                syncStatus = profileSyncStatus,
+                onSyncNow = { nilaRepository.syncManager.triggerSyncAsync() },
+                onResolveConflicts = { showProfileConflictDialog = true },
                 onBack = { navController.popBackStack() },
                 onEditProfile = { navController.navigate(Routes.EDIT_PROFILE) },
                 onOpenSubscription = { navController.navigate(Routes.SUBSCRIPTION) },
                 onOpenDeveloper = { navController.navigate(Routes.DEVELOPER) },
                 onLogout = { performLogout() }
             )
+            if (showProfileConflictDialog && profileSyncStatus.conflicts.isNotEmpty()) {
+                ConflictResolutionDialog(
+                    conflicts = profileSyncStatus.conflicts,
+                    onResolve = { entry, useLocal ->
+                        coroutineScope.launch {
+                            nilaRepository.syncManager.resolveConflict(entry, useLocal)
+                            showProfileConflictDialog = false
+                        }
+                    },
+                    onDismiss = { showProfileConflictDialog = false }
+                )
+            }
         }
 
         composable(Routes.EDIT_PROFILE) {
@@ -889,44 +1046,35 @@ private fun MainTabContent(
             onOpenSubscription = onOpenSubscription,
             onLogout = onLogout
         )
-        MainTab.FARM -> Column(modifier = Modifier.fillMaxSize()) {
-            SyncStatusBanner(syncStatus, onSyncNow, onShowConflictDialog)
-            Box(modifier = Modifier.weight(1f)) {
-                FarmManagementScreen(
-                    viewModel = farmVm,
-                    subTab = farmSubTab,
-                    onSelectSubTab = onSelectFarmSubTab,
-                    subscription = subscription,
-                    onOpenSubscription = onOpenSubscription
-                )
-            }
-        }
-        MainTab.NOTES -> Column(modifier = Modifier.fillMaxSize()) {
-            SyncStatusBanner(syncStatus, onSyncNow, onShowConflictDialog)
-            Box(modifier = Modifier.weight(1f)) {
-                CatatanScreen(
-                    selectedTab = catatanSubTab,
-                    onSelectTab = onSelectCatatanSubTab,
-                    openAddCostTrigger = openAddCostTrigger,
-                    openAddOpsTrigger = openAddOpsTrigger,
-                    costViewModel = costVm,
-                    opsViewModel = opsVm,
-                    onHarvestChanged = {
-                        farmVm.refreshAll()
-                        dashboardVm.refreshAll()
-                        reportVm.refreshAll()
-                    }
-                )
-            }
-        }
-        MainTab.REPORTS -> Column(modifier = Modifier.fillMaxSize()) {
-            SyncStatusBanner(syncStatus, onSyncNow, onShowConflictDialog)
-            Box(modifier = Modifier.weight(1f)) {
-                ReportScreen(
-                    viewModel = reportVm,
-                    onOpenSubscription = onOpenSubscription
-                )
-            }
-        }
+        MainTab.FARM -> FarmManagementScreen(
+            viewModel = farmVm,
+            subTab = farmSubTab,
+            onSelectSubTab = onSelectFarmSubTab,
+            subscription = subscription,
+            syncStatus = syncStatus,
+            onSyncNow = onSyncNow,
+            onResolveConflicts = onShowConflictDialog,
+            onOpenSubscription = onOpenSubscription
+        )
+        MainTab.NOTES -> CatatanScreen(
+            selectedTab = catatanSubTab,
+            onSelectTab = onSelectCatatanSubTab,
+            openAddCostTrigger = openAddCostTrigger,
+            openAddOpsTrigger = openAddOpsTrigger,
+            costViewModel = costVm,
+            opsViewModel = opsVm,
+            syncStatus = syncStatus,
+            onSyncNow = onSyncNow,
+            onResolveConflicts = onShowConflictDialog,
+            onHarvestChanged = {}
+        )
+        MainTab.REPORTS -> ReportScreen(
+            viewModel = reportVm,
+            isOnline = syncStatus.isOnline,
+            syncStatus = syncStatus,
+            onSyncNow = onSyncNow,
+            onResolveConflicts = onShowConflictDialog,
+            onOpenSubscription = onOpenSubscription
+        )
     }
 }

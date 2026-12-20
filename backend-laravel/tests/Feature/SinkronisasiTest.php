@@ -195,6 +195,8 @@ class SinkronisasiTest extends TestCase
             ->assertJsonCount(1, 'data.panen');
 
         $snap = $tarik->json('data');
+        $this->assertGreaterThan(0, (int) ($snap['kolam'][0]['id_kolam'] ?? 0));
+        $this->assertNotEmpty($snap['kolam'][0]['nama_kolam'] ?? null);
         $this->assertArrayHasKey('waktu_server', $snap);
         $this->assertArrayNotHasKey('samplings', $snap);
         $this->assertArrayNotHasKey('mortalities', $snap);

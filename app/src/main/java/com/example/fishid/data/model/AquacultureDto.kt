@@ -201,7 +201,6 @@ data class PondPerformanceDto(
     @SerializedName("total_pendapatan") val totalRevenue: Double = 0.0,
     @SerializedName("keuntungan") val estimatedProfit: Double = 0.0,
     @SerializedName("hpp_per_kg") val hppPerKg: Double? = null,
-    @SerializedName("estimasi_fcr") val fcr: Double? = null,
     @SerializedName("catatan_metrik") val metricNotes: List<String> = emptyList()
 )
 
@@ -228,7 +227,6 @@ data class CycleComparisonDto(
     @SerializedName("total_pendapatan") val totalRevenue: Double,
     @SerializedName("keuntungan") val estimatedProfit: Double = 0.0,
     @SerializedName("hpp_per_kg") val hppPerKg: Double? = null,
-    @SerializedName("estimasi_fcr") val fcr: Double? = null,
     @SerializedName("catatan_metrik") val metricNotes: List<String> = emptyList()
 )
 
@@ -243,7 +241,6 @@ data class DashboardSummaryDto(
     @SerializedName("total_pendapatan") val totalRevenue: Double = 0.0,
     @SerializedName("keuntungan") val netProfit: Double = 0.0,
     @SerializedName("hpp_per_kg") val averageHppPerKg: Double? = null,
-    @SerializedName("estimasi_fcr") val estimatedFcr: Double? = null,
     @SerializedName("jumlah_kategori_biaya") val costCategoryCount: Int = 0,
     @SerializedName("tanggal_estimasi_panen") val estimatedHarvestDate: String? = null,
     @SerializedName("daftar_estimasi_panen") val harvestEstimations: List<HarvestEstimationDto> = emptyList(),
@@ -262,7 +259,6 @@ data class FinancialSummaryDto(
     @SerializedName("total_pendapatan") val totalRevenue: Double = 0.0,
     @SerializedName("keuntungan") val netProfit: Double = 0.0,
     @SerializedName("hpp_per_kg") val hppPerKg: Double? = null,
-    @SerializedName("estimasi_fcr") val estimatedFcr: Double? = null,
     @SerializedName("catatan_metrik") val metricNotes: List<String> = emptyList()
 )
 

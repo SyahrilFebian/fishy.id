@@ -9,15 +9,24 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+interface ConnectivityChecker {
+    fun checkCurrentConnectivity(): Boolean
+}
+
+interface ConnectivityObserver : ConnectivityChecker {
+    val isOnline: StateFlow<Boolean>
+    fun refreshState()
+}
+
 /**
  * Monitors live network availability and exposes connectivity state to UI and SyncManager.
  */
-class ConnectivityMonitor(context: Context) {
+class ConnectivityMonitor(context: Context) : ConnectivityObserver {
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
     private val _isOnline = MutableStateFlow(checkCurrentConnectivity())
-    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+    override val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
@@ -40,13 +49,13 @@ class ConnectivityMonitor(context: Context) {
         runCatching { connectivityManager.registerNetworkCallback(request, callback) }
     }
 
-    fun checkCurrentConnectivity(): Boolean {
+    override fun checkCurrentConnectivity(): Boolean {
         val network = connectivityManager.activeNetwork ?: return false
         val caps = connectivityManager.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    fun refreshState() {
+    override fun refreshState() {
         _isOnline.value = checkCurrentConnectivity()
     }
 }

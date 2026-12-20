@@ -20,12 +20,18 @@ class DasborController extends Controller
 
     public function ringkasan(Request $request): JsonResponse
     {
-        $idPengguna = (int) auth('api')->id();
+        /** @var Pengguna|null $pengguna */
+        $pengguna = auth('api')->user();
+        $idPengguna = (int) ($pengguna?->id_pengguna ?? auth('api')->id());
 
-        $jumlahEntitas = $this->evaluasiService->hitungJumlahEntitas($idPengguna, $request);
+        $kolamPengguna = $this->evaluasiService->daftarKolamPengguna($idPengguna, $request);
+        $jumlahKolamCakupan = $kolamPengguna->count();
+
+        $jumlahEntitas = $this->evaluasiService->hitungJumlahEntitas($idPengguna, $request, $jumlahKolamCakupan);
         $kinerjaSiklus = $this->evaluasiService->kinerjaSiklus($idPengguna, $request);
-        $kinerjaKolam = $this->evaluasiService->kinerjaPerKolam($idPengguna, $request, $kinerjaSiklus);
-        $rincianKategori = $this->evaluasiService->rincianBiayaPerKategori($idPengguna, $request);
+        $kinerjaKolam = $this->evaluasiService->kinerjaPerKolam($idPengguna, $request, $kinerjaSiklus, $kolamPengguna);
+        $siklusIds = array_column($kinerjaSiklus, 'id_siklus');
+        $rincianKategori = $this->evaluasiService->rincianBiayaPerKategori($idPengguna, $request, $siklusIds);
 
         $siklusCollection = collect($kinerjaSiklus);
         $metrikAgregat = $this->evaluasiService->hitungMetrikKeuangan(
@@ -53,8 +59,10 @@ class DasborController extends Controller
             ->all();
 
         $estimasiTerdekat = $daftarEstimasiPanen[0]['tanggal_estimasi_panen'] ?? null;
-        $pengguna = Pengguna::find($idPengguna);
-        $langganan = $pengguna ? $this->langgananService->ringkasan($pengguna) : null;
+        $kolamTerfilter = $request->filled('id_lokasi') || $request->filled('id_kolam');
+        $langganan = $pengguna
+            ? $this->langgananService->ringkasan($pengguna, $kolamTerfilter ? null : $jumlahKolamCakupan)
+            : null;
         $aktivitasTerkini = $this->evaluasiService->aktivitasTerkini($idPengguna, $request);
 
         return ApiResponse::berhasil('Ringkasan dasbor berhasil dimuat', array_merge(

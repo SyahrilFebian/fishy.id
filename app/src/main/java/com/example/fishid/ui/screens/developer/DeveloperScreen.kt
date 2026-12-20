@@ -229,9 +229,10 @@ private fun TeamMemberCard(member: DeveloperConfig.TeamMember) {
                     color = Color.White,
                     border = BorderStroke(1.5.dp, NilaBluePrimary.copy(alpha = 0.28f))
                 ) {
-                    if (member.photoRes != null) {
+                    val photoRes = member.photoRes
+                    if (photoRes != null) {
                         Image(
-                            painter = painterResource(id = member.photoRes),
+                            painter = painterResource(id = photoRes),
                             contentDescription = "Foto ${member.name}",
                             contentScale = ContentScale.Crop,
                             alignment = BiasAlignment(0f, -0.35f),

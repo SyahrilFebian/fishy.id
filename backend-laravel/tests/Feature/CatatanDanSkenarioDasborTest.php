@@ -153,7 +153,7 @@ class CatatanDanSkenarioDasborTest extends TestCase
         $this->assertNotEmpty($dasborSebelumPanen['aktivitas_terkini']);
         $this->assertNotEmpty($dasborSebelumPanen['langganan']);
 
-        // 5. Input panen 20 kg x Rp25.000 = Rp500.000 (HPP = 5.000, Laba = 400.000, FCR = 0.25)
+        // 5. Input panen 20 kg x Rp25.000 = Rp500.000 (HPP = 5.000, Laba = 400.000)
         $this->withHeaders($h)->postJson('/api/panen', [
             'id_siklus' => $siklus['id_siklus'],
             'tanggal_panen' => '2026-12-01',
@@ -165,14 +165,15 @@ class CatatanDanSkenarioDasborTest extends TestCase
             ->assertJsonPath('data.nama_pembeli', 'Warung Ikan Sejahtera')
             ->assertJsonPath('data.total_pendapatan', 500000);
 
-        $this->withHeaders($h)->getJson('/api/dasbor/ringkasan')
+        $dasborSetelahPanen = $this->withHeaders($h)->getJson('/api/dasbor/ringkasan')
             ->assertStatus(200)
             ->assertJsonPath('data.total_berat_panen_kg', 20)
             ->assertJsonPath('data.total_pendapatan', 500000)
             ->assertJsonPath('data.keuntungan', 400000)
             ->assertJsonPath('data.hpp_per_kg', 5000)
-            ->assertJsonPath('data.estimasi_fcr', 0.25)
-            ->assertJsonPath('data.jumlah_siklus_dipanen', 1);
+            ->assertJsonPath('data.jumlah_siklus_dipanen', 1)
+            ->json('data');
+        $this->assertArrayNotHasKey('estimasi_fcr', $dasborSetelahPanen);
 
         // 6. Edit pengeluaran menjadi Rp150.000 -> Dashboard hitung ulang
         $this->withHeaders($h)->putJson("/api/biaya-produksi/{$biaya['id_biaya']}", [

@@ -14,7 +14,6 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,6 +28,8 @@ import com.example.fishid.data.model.ProductionCostDto
 import com.example.fishid.data.model.ProductionCostRequest
 import com.example.fishid.ui.components.*
 import com.example.fishid.ui.state.UiState
+import com.example.fishid.ui.theme.NilaBlueContainer
+import com.example.fishid.ui.theme.NilaGreenSecondary
 
 @Composable
 fun CostScreen(
@@ -92,16 +93,17 @@ fun CostScreen(
                 NilaCleanHeader(
                     title = "Biaya Produksi",
                     subtitle = "Benih, pakan, obat, bahan pendukung & operasional",
-                    icon = Icons.Rounded.AccountBalanceWallet,
-                    trailing = {
-                        IconButton(onClick = { viewModel.refresh() }) {
-                            Icon(
-                                Icons.Rounded.Refresh,
-                                contentDescription = "Muat ulang",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
+                    icon = Icons.Rounded.AccountBalanceWallet
+                )
+            }
+
+            if (viewModel.isRefreshing && costsState is UiState.Success) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = NilaGreenSecondary,
+                    trackColor = NilaBlueContainer.copy(alpha = 0.45f)
                 )
             }
 
@@ -320,7 +322,7 @@ private fun CostFormDialog(
     val autoTotal = (quantityText.toDoubleOrNull() ?: 0.0) * (unitPriceText.toDoubleOrNull() ?: 0.0)
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
         title = { Text(if (initial == null) "Catat Biaya Produksi" else "Edit Biaya Produksi", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -436,16 +438,21 @@ private fun CostFormDialog(
                             quantity = qty,
                             unit = unit.ifBlank { "unit" },
                             unitPrice = price,
-                            notes = notes.trim().ifBlank { null }
+                            notes = notes.trim().ifBlank { null },
+                            clientUuid = if (initial != null && initial.id < 0) initial.clientUuid else null
                         )
                     )
                 }
             ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 Text(if (isSubmitting) "Menyimpan..." else "Simpan")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
+            TextButton(enabled = !isSubmitting, onClick = onDismiss) { Text("Batal") }
         }
     )
 }

@@ -414,7 +414,18 @@ private fun ConfirmationSummaryCard(
                     modifier = Modifier.weight(1.4f),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Konfirmasi & Simpan", fontWeight = FontWeight.Bold)
+                    if (isBusy) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = if (isBusy) "Menyimpan..." else "Konfirmasi & Simpan",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

@@ -294,6 +294,34 @@ class AutentikasiJwtTest extends TestCase
             ->assertStatus(422)
             ->assertJsonStructure(['kesalahan' => ['kata_sandi_lama']]);
 
+        // Kata sandi baru pendek / konfirmasi tidak cocok / sama dengan lama -> 422
+        $this->withHeader('Authorization', 'Bearer ' . $token)
+            ->putJson('/api/autentikasi/kata-sandi', [
+                'kata_sandi_lama' => 'SandiLama123',
+                'kata_sandi_baru' => '123',
+                'kata_sandi_baru_confirmation' => '456',
+            ])
+            ->assertStatus(422)
+            ->assertJsonStructure(['kesalahan' => ['kata_sandi_baru']]);
+
+        $this->withHeader('Authorization', 'Bearer ' . $token)
+            ->putJson('/api/autentikasi/kata-sandi', [
+                'kata_sandi_lama' => 'SandiLama123',
+                'kata_sandi_baru' => 'SandiLama123',
+                'kata_sandi_baru_confirmation' => 'SandiLama123',
+            ])
+            ->assertStatus(422)
+            ->assertJsonStructure(['kesalahan' => ['kata_sandi_baru']]);
+
+        // Token tidak valid -> 401
+        $this->withHeader('Authorization', 'Bearer token.tidak.valid')
+            ->putJson('/api/autentikasi/kata-sandi', [
+                'kata_sandi_lama' => 'SandiLama123',
+                'kata_sandi_baru' => 'SandiBaru123',
+                'kata_sandi_baru_confirmation' => 'SandiBaru123',
+            ])
+            ->assertStatus(401);
+
         $this->withHeader('Authorization', 'Bearer ' . $token)
             ->putJson('/api/autentikasi/kata-sandi', [
                 'kata_sandi_lama' => 'SandiLama123',
@@ -302,6 +330,11 @@ class AutentikasiJwtTest extends TestCase
             ])
             ->assertStatus(200)
             ->assertJson(['berhasil' => true]);
+
+        // Pastikan tersimpan sebagai hash, bukan plaintext
+        $tersimpan = Pengguna::where('email', 'sandi@fishyid.test')->firstOrFail();
+        $this->assertNotEquals('SandiBaru123', $tersimpan->kata_sandi_hash);
+        $this->assertTrue(Hash::check('SandiBaru123', $tersimpan->kata_sandi_hash));
 
         // Sesi login tetap aktif
         $this->withHeader('Authorization', 'Bearer ' . $token)

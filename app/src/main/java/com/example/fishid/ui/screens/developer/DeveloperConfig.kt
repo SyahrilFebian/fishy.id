@@ -22,10 +22,10 @@ object DeveloperConfig {
     const val TEAM_SUBTITLE = "Tim Pengembang Fishy.id"
 
     const val APP_DESCRIPTION =
-        "Fishy.id merupakan aplikasi manajemen budidaya ikan yang dirancang untuk membantu pembudidaya dalam mengelola kegiatan budidaya secara digital, mulai dari pengelolaan kolam, siklus budidaya, pemberian pakan, pencatatan biaya, hingga pemantauan hasil panen."
+        "Fishy.id adalah platform digital berbasis mobile untuk pembudidaya ikan nila yang memiliki banyak kolam. Aplikasi ini membantu pembudidaya mencatat biaya produksi, data budidaya, hasil panen, dan penjualan per kolam dan per siklus. Dari data ini, FISHY.ID menghitung total biaya, biaya per kilogram ikan, pendapatan, dan indikator kinerja, lalu menampilkannya dalam dashboard dan laporan. Dengan begitu pembudidaya tidak perlu lagi mencatat manual di buku atau nota, dan bisa membandingkan kolam serta siklus mana yang paling efisien."
 
     const val APP_PURPOSE =
-        "Memudahkan pembudidaya memantau siklus budidaya secara terstruktur, menyimpan data secara persisten di database, menyajikan ringkasan keuangan serta estimasi panen otomatis, dan mendukung antrean pencatatan saat offline."
+        "Proyek Fishy.id bertujuan menyediakan satu ruang kerja terpadu bagi pembudidaya ikan nila untuk mengelola data lokasi budidaya, banyak kolam, dan siklus produksi dalam satu akun, sekaligus mencatat biaya produksi serta aktivitas budidaya secara rapi. Sistem ini juga mendukung pencatatan hasil panen dan penjualan beserta perhitungan otomatis total biaya dan pendapatan, lalu menyajikannya dalam bentuk dashboard, laporan per kolam, serta perbandingan kinerja antarkolam dan antarsiklus sebagai dasar evaluasi usaha."
 
     const val COPYRIGHT_TEXT = "© 2026 Fishy.id. Hak cipta dilindungi."
 

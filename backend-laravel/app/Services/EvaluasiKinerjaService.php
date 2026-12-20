@@ -2,14 +2,10 @@
 
 namespace App\Services;
 
-use App\Models\BiayaProduksi;
-use App\Models\Catatan;
-use App\Models\Kolam;
-use App\Models\LokasiBudidaya;
-use App\Models\Panen;
-use App\Models\PemberianPakan;
-use App\Models\SiklusBudidaya;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Layanan perhitungan metrik evaluasi kinerja budidaya per siklus, per kolam, dan agregat.
@@ -22,8 +18,67 @@ class EvaluasiKinerjaService
         return round((float) ($nilai ?? 0), 2);
     }
 
+    private function hitungTanggalEstimasiPanen(?string $tanggalMulai, int $targetUmurPanenBulan): ?string
+    {
+        if (!$tanggalMulai || !$targetUmurPanenBulan) {
+            return null;
+        }
+
+        return Carbon::parse($tanggalMulai)
+            ->addMonthsNoOverflow($targetUmurPanenBulan)
+            ->format('Y-m-d');
+    }
+
+    private function hitungUmurBudidayaHari(?string $tanggalMulai, ?string $tanggalSelesai): int
+    {
+        if (!$tanggalMulai) {
+            return 0;
+        }
+
+        $mulai = Carbon::parse($tanggalMulai)->startOfDay();
+        $akhir = $tanggalSelesai
+            ? Carbon::parse($tanggalSelesai)->startOfDay()
+            : Carbon::today();
+
+        if ($akhir->lt($mulai)) {
+            return 0;
+        }
+
+        return $mulai->diffInDays($akhir);
+    }
+
     /**
-     * Menghitung HPP/kg, FCR, keuntungan, dan catatan ketersediaan metrik.
+     * Mengambil daftar kolam milik pengguna sesuai filter lokasi dan kolam dalam satu query JOIN.
+     */
+    public function daftarKolamPengguna(int $idPengguna, Request $request): Collection
+    {
+        $idLokasi = $request->query('id_lokasi');
+        $idKolam = $request->query('id_kolam');
+
+        $query = DB::table('kolam AS k')
+            ->join('lokasi_budidaya AS l', 'l.id_lokasi', '=', 'k.id_lokasi')
+            ->where('l.id_pengguna', $idPengguna)
+            ->select([
+                'k.id_kolam',
+                'k.kode_kolam',
+                'k.nama_kolam',
+                'k.id_lokasi',
+                'k.status',
+                'l.nama_lokasi',
+            ]);
+
+        if ($idLokasi !== null && $idLokasi !== '') {
+            $query->where('k.id_lokasi', (int) $idLokasi);
+        }
+        if ($idKolam !== null && $idKolam !== '') {
+            $query->where('k.id_kolam', (int) $idKolam);
+        }
+
+        return $query->orderBy('k.id_kolam')->get();
+    }
+
+    /**
+     * Menghitung HPP/kg, keuntungan, dan catatan ketersediaan metrik HPP.
      */
     public function hitungMetrikKeuangan(
         float $totalBiaya,
@@ -41,16 +96,9 @@ class EvaluasiKinerjaService
             ? $this->bulatkan2($totalBiaya / $totalBeratPanenKg)
             : null;
 
-        $estimasiFcr = ($totalPakanKg > 0 && $totalBeratPanenKg > 0)
-            ? $this->bulatkan2($totalPakanKg / $totalBeratPanenKg)
-            : null;
-
         $catatan = [];
         if ($hppPerKg === null) {
             $catatan[] = 'HPP per kg belum dapat dihitung karena data berat panen belum tersedia.';
-        }
-        if ($estimasiFcr === null) {
-            $catatan[] = 'FCR belum dapat dihitung karena data penggunaan pakan dan berat panen belum lengkap.';
         }
 
         return [
@@ -60,11 +108,90 @@ class EvaluasiKinerjaService
             'total_pendapatan' => $totalPendapatan,
             'keuntungan' => $keuntungan,
             'hpp_per_kg' => $hppPerKg,
-            'estimasi_fcr' => $estimasiFcr,
             'hpp_tersedia' => $hppPerKg !== null,
-            'fcr_tersedia' => $estimasiFcr !== null,
             'catatan_metrik' => $catatan,
         ];
+    }
+
+    /**
+     * Menerapkan filter kepemilikan, lokasi, kolam, dan siklus pada query berbasiskan siklus_budidaya (`s`).
+     */
+    private function terapkanFilterScopeSiklus(
+        $query,
+        int $idPengguna,
+        $idLokasi,
+        $idKolam,
+        $idSiklus,
+        ?array $daftarIdSiklus,
+        bool $sertakanDitutup
+    ): void {
+        $query->where('l.id_pengguna', $idPengguna);
+
+        if ($idLokasi !== null && $idLokasi !== '') {
+            $query->where('k.id_lokasi', (int) $idLokasi);
+        }
+
+        if ($idKolam !== null && $idKolam !== '') {
+            $query->where('s.id_kolam', (int) $idKolam);
+        }
+
+        if ($idSiklus !== null && $idSiklus !== '') {
+            $query->where('s.id_siklus', (int) $idSiklus);
+        }
+
+        if ($daftarIdSiklus !== null && count($daftarIdSiklus) > 0) {
+            $query->whereIn('s.id_siklus', $daftarIdSiklus);
+        } elseif (($idSiklus === null || $idSiklus === '') && !$sertakanDitutup) {
+            $query->where('s.status', '!=', 'ditutup');
+        }
+    }
+
+    /**
+     * Membangun subquery agregat per siklus agar seluruh metrik dapat diambil dalam satu query SQL.
+     */
+    private function bangunSubqueryAgregatSiklus(
+        string $tabel,
+        string $kolomTanggal,
+        string $selectAgregat,
+        int $idPengguna,
+        $idLokasi,
+        $idKolam,
+        $idSiklus,
+        ?array $daftarIdSiklus,
+        bool $sertakanDitutup,
+        string $tanggalMulai,
+        string $tanggalSelesai,
+        string $kategoriBiaya = ''
+    ) {
+        $sub = DB::table("{$tabel} AS t")
+            ->join('siklus_budidaya AS s', 's.id_siklus', '=', 't.id_siklus')
+            ->join('kolam AS k', 'k.id_kolam', '=', 's.id_kolam')
+            ->join('lokasi_budidaya AS l', 'l.id_lokasi', '=', 'k.id_lokasi')
+            ->selectRaw("t.id_siklus, {$selectAgregat}");
+
+        $this->terapkanFilterScopeSiklus(
+            $sub,
+            $idPengguna,
+            $idLokasi,
+            $idKolam,
+            $idSiklus,
+            $daftarIdSiklus,
+            $sertakanDitutup
+        );
+
+        if ($kategoriBiaya !== '' && $tabel === 'biaya_produksi') {
+            $sub->where('t.kategori_biaya', strtolower($kategoriBiaya));
+        }
+
+        if ($tanggalMulai !== '') {
+            $sub->where("t.{$kolomTanggal}", '>=', $tanggalMulai);
+        }
+
+        if ($tanggalSelesai !== '') {
+            $sub->where("t.{$kolomTanggal}", '<=', $tanggalSelesai);
+        }
+
+        return $sub->groupBy('t.id_siklus');
     }
 
     /**
@@ -78,108 +205,124 @@ class EvaluasiKinerjaService
         $tanggalMulai = trim((string) $request->query('tanggal_mulai', ''));
         $tanggalSelesai = trim((string) $request->query('tanggal_selesai', ''));
         $kategoriBiaya = trim((string) $request->query('kategori_biaya', ''));
+        $sertakanDitutup = $request->boolean('sertakan_ditutup');
 
-        $query = SiklusBudidaya::query()
-            ->with(['kolam.lokasiBudidaya', 'panen'])
-            ->whereHas('kolam.lokasiBudidaya', function ($q) use ($idPengguna) {
-                $q->where('id_pengguna', $idPengguna);
-            });
+        $biayaSub = $this->bangunSubqueryAgregatSiklus(
+            'biaya_produksi',
+            'tanggal_biaya',
+            'COALESCE(SUM(t.total_biaya), 0) AS total_biaya',
+            $idPengguna,
+            $idLokasi,
+            $idKolam,
+            $idSiklus,
+            $daftarIdSiklus,
+            $sertakanDitutup,
+            $tanggalMulai,
+            $tanggalSelesai,
+            $kategoriBiaya
+        );
 
-        if ($idLokasi !== null && $idLokasi !== '') {
-            $query->whereHas('kolam', fn ($q) => $q->where('id_lokasi', (int) $idLokasi));
-        }
+        $pakanSub = $this->bangunSubqueryAgregatSiklus(
+            'pemberian_pakan',
+            'tanggal_pemberian',
+            'COALESCE(SUM(t.jumlah_pakan_kg), 0) AS total_pakan_kg',
+            $idPengguna,
+            $idLokasi,
+            $idKolam,
+            $idSiklus,
+            $daftarIdSiklus,
+            $sertakanDitutup,
+            $tanggalMulai,
+            $tanggalSelesai
+        );
 
-        if ($idKolam !== null && $idKolam !== '') {
-            $query->where('id_kolam', (int) $idKolam);
-        }
+        $panenSub = $this->bangunSubqueryAgregatSiklus(
+            'panen',
+            'tanggal_panen',
+            'COALESCE(SUM(t.total_berat_kg), 0) AS total_berat_kg, COALESCE(SUM(t.jumlah_ikan), 0) AS total_ikan, COALESCE(SUM(t.total_pendapatan), 0) AS total_pendapatan',
+            $idPengguna,
+            $idLokasi,
+            $idKolam,
+            $idSiklus,
+            $daftarIdSiklus,
+            $sertakanDitutup,
+            $tanggalMulai,
+            $tanggalSelesai
+        );
 
-        if ($idSiklus !== null && $idSiklus !== '') {
-            $query->where('id_siklus', (int) $idSiklus);
-        }
+        $query = DB::table('siklus_budidaya AS s')
+            ->join('kolam AS k', 'k.id_kolam', '=', 's.id_kolam')
+            ->join('lokasi_budidaya AS l', 'l.id_lokasi', '=', 'k.id_lokasi')
+            ->leftJoinSub($biayaSub, 'bp', 'bp.id_siklus', '=', 's.id_siklus')
+            ->leftJoinSub($pakanSub, 'pp', 'pp.id_siklus', '=', 's.id_siklus')
+            ->leftJoinSub($panenSub, 'pn', 'pn.id_siklus', '=', 's.id_siklus')
+            ->select([
+                's.id_siklus',
+                's.id_kolam',
+                's.kode_siklus',
+                's.nama_siklus',
+                's.tanggal_mulai',
+                's.tanggal_selesai',
+                's.target_umur_panen_bulan',
+                's.status',
+                's.jumlah_tebar_awal',
+                'k.kode_kolam',
+                'k.nama_kolam',
+                'k.id_lokasi',
+                'l.nama_lokasi',
+                DB::raw('COALESCE(bp.total_biaya, 0) AS total_biaya'),
+                DB::raw('COALESCE(pp.total_pakan_kg, 0) AS total_pakan_kg'),
+                DB::raw('COALESCE(pn.total_berat_kg, 0) AS total_berat_kg'),
+                DB::raw('COALESCE(pn.total_ikan, 0) AS total_ikan'),
+                DB::raw('COALESCE(pn.total_pendapatan, 0) AS total_pendapatan'),
+            ]);
 
-        if ($daftarIdSiklus !== null && count($daftarIdSiklus) > 0) {
-            $query->whereIn('id_siklus', $daftarIdSiklus);
-        } elseif ($idSiklus === null || $idSiklus === '') {
-            if (!$request->boolean('sertakan_ditutup')) {
-                $query->where('status', '!=', 'ditutup');
-            }
-        }
+        $this->terapkanFilterScopeSiklus(
+            $query,
+            $idPengguna,
+            $idLokasi,
+            $idKolam,
+            $idSiklus,
+            $daftarIdSiklus,
+            $sertakanDitutup
+        );
 
-        $siklusList = $query->orderByDesc('id_siklus')->get();
+        $siklusList = $query->orderByDesc('s.id_siklus')->get();
         if ($siklusList->isEmpty()) {
             return [];
         }
 
-        $ids = $siklusList->pluck('id_siklus')->all();
-
-        // Agregasi biaya_produksi (sumber utama pengeluaran)
-        $biayaQuery = BiayaProduksi::query()
-            ->selectRaw('id_siklus, COALESCE(SUM(total_biaya), 0) AS total_biaya')
-            ->whereIn('id_siklus', $ids);
-        if ($kategoriBiaya !== '') {
-            $biayaQuery->where('kategori_biaya', strtolower($kategoriBiaya));
-        }
-        if ($tanggalMulai !== '') {
-            $biayaQuery->where('tanggal_biaya', '>=', $tanggalMulai);
-        }
-        if ($tanggalSelesai !== '') {
-            $biayaQuery->where('tanggal_biaya', '<=', $tanggalSelesai);
-        }
-        $biayaPerSiklus = $biayaQuery->groupBy('id_siklus')->pluck('total_biaya', 'id_siklus');
-
-        // Agregasi pemberian_pakan
-        $pakanQuery = PemberianPakan::query()
-            ->selectRaw('id_siklus, COALESCE(SUM(jumlah_pakan_kg), 0) AS total_pakan_kg')
-            ->whereIn('id_siklus', $ids);
-        if ($tanggalMulai !== '') {
-            $pakanQuery->where('tanggal_pemberian', '>=', $tanggalMulai);
-        }
-        if ($tanggalSelesai !== '') {
-            $pakanQuery->where('tanggal_pemberian', '<=', $tanggalSelesai);
-        }
-        $pakanPerSiklus = $pakanQuery->groupBy('id_siklus')->pluck('total_pakan_kg', 'id_siklus');
-
-        // Agregasi panen
-        $panenQuery = Panen::query()
-            ->selectRaw('id_siklus, COALESCE(SUM(total_berat_kg), 0) AS total_berat_kg, COALESCE(SUM(jumlah_ikan), 0) AS total_ikan, COALESCE(SUM(total_pendapatan), 0) AS total_pendapatan')
-            ->whereIn('id_siklus', $ids);
-        if ($tanggalMulai !== '') {
-            $panenQuery->where('tanggal_panen', '>=', $tanggalMulai);
-        }
-        if ($tanggalSelesai !== '') {
-            $panenQuery->where('tanggal_panen', '<=', $tanggalSelesai);
-        }
-        $panenPerSiklus = $panenQuery->groupBy('id_siklus')->get()->keyBy('id_siklus');
-
         $hasil = [];
         foreach ($siklusList as $siklus) {
-            $id = $siklus->id_siklus;
-            $panenAgg = $panenPerSiklus->get($id);
+            $id = (int) $siklus->id_siklus;
+            $tanggalMulaiStr = $siklus->tanggal_mulai ? substr((string) $siklus->tanggal_mulai, 0, 10) : null;
+            $tanggalSelesaiStr = $siklus->tanggal_selesai ? substr((string) $siklus->tanggal_selesai, 0, 10) : null;
+            $targetBulan = (int) $siklus->target_umur_panen_bulan;
 
             $metrik = $this->hitungMetrikKeuangan(
-                (float) ($biayaPerSiklus->get($id) ?? 0),
-                (float) ($pakanPerSiklus->get($id) ?? 0),
-                (float) ($panenAgg->total_berat_kg ?? 0),
-                (float) ($panenAgg->total_pendapatan ?? 0)
+                (float) $siklus->total_biaya,
+                (float) $siklus->total_pakan_kg,
+                (float) $siklus->total_berat_kg,
+                (float) $siklus->total_pendapatan
             );
 
             $hasil[] = array_merge([
                 'id_siklus' => $id,
                 'kode_siklus' => $siklus->kode_siklus,
                 'nama_siklus' => $siklus->nama_siklus,
-                'tanggal_mulai' => $siklus->tanggal_mulai?->format('Y-m-d'),
-                'tanggal_selesai' => $siklus->tanggal_selesai?->format('Y-m-d'),
-                'target_umur_panen_bulan' => (int) $siklus->target_umur_panen_bulan,
-                'tanggal_estimasi_panen' => $siklus->tanggal_estimasi_panen,
-                'umur_budidaya_hari' => $siklus->umur_budidaya_hari,
+                'tanggal_mulai' => $tanggalMulaiStr,
+                'tanggal_selesai' => $tanggalSelesaiStr,
+                'target_umur_panen_bulan' => $targetBulan,
+                'tanggal_estimasi_panen' => $this->hitungTanggalEstimasiPanen($tanggalMulaiStr, $targetBulan),
+                'umur_budidaya_hari' => $this->hitungUmurBudidayaHari($tanggalMulaiStr, $tanggalSelesaiStr),
                 'status' => $siklus->status,
                 'jumlah_tebar_awal' => (int) $siklus->jumlah_tebar_awal,
-                'jumlah_ikan_panen' => (int) ($panenAgg->total_ikan ?? 0),
-                'id_kolam' => $siklus->id_kolam,
-                'kode_kolam' => $siklus->kolam?->kode_kolam,
-                'nama_kolam' => $siklus->kolam?->nama_kolam,
-                'id_lokasi' => $siklus->kolam?->id_lokasi,
-                'nama_lokasi' => $siklus->kolam?->lokasiBudidaya?->nama_lokasi,
+                'jumlah_ikan_panen' => (int) $siklus->total_ikan,
+                'id_kolam' => (int) $siklus->id_kolam,
+                'kode_kolam' => $siklus->kode_kolam,
+                'nama_kolam' => $siklus->nama_kolam,
+                'id_lokasi' => (int) $siklus->id_lokasi,
+                'nama_lokasi' => $siklus->nama_lokasi,
             ], $metrik);
         }
 
@@ -189,28 +332,19 @@ class EvaluasiKinerjaService
     /**
      * Ringkasan kinerja setiap kolam berdasarkan siklus-siklus pada kolam tersebut.
      */
-    public function kinerjaPerKolam(int $idPengguna, Request $request, array $kinerjaSiklus): array
-    {
-        $idLokasi = $request->query('id_lokasi');
-        $idKolam = $request->query('id_kolam');
-
-        $kolamQuery = Kolam::query()
-            ->with('lokasiBudidaya')
-            ->whereHas('lokasiBudidaya', fn ($q) => $q->where('id_pengguna', $idPengguna));
-
-        if ($idLokasi !== null && $idLokasi !== '') {
-            $kolamQuery->where('id_lokasi', (int) $idLokasi);
-        }
-        if ($idKolam !== null && $idKolam !== '') {
-            $kolamQuery->where('id_kolam', (int) $idKolam);
-        }
-
-        $kolamList = $kolamQuery->orderBy('id_kolam')->get();
+    public function kinerjaPerKolam(
+        int $idPengguna,
+        Request $request,
+        array $kinerjaSiklus,
+        ?Collection $preloadedKolam = null
+    ): array {
+        $kolamList = $preloadedKolam ?? $this->daftarKolamPengguna($idPengguna, $request);
         $kelompokSiklus = collect($kinerjaSiklus)->groupBy('id_kolam');
 
         $hasil = [];
         foreach ($kolamList as $kolam) {
-            $siklusKolam = $kelompokSiklus->get($kolam->id_kolam, collect());
+            $idKolam = (int) $kolam->id_kolam;
+            $siklusKolam = $kelompokSiklus->get($idKolam, collect());
             $siklusAktif = $siklusKolam->firstWhere('status', 'aktif');
 
             $metrik = $this->hitungMetrikKeuangan(
@@ -221,11 +355,11 @@ class EvaluasiKinerjaService
             );
 
             $hasil[] = array_merge([
-                'id_kolam' => $kolam->id_kolam,
+                'id_kolam' => $idKolam,
                 'kode_kolam' => $kolam->kode_kolam,
                 'nama_kolam' => $kolam->nama_kolam,
-                'id_lokasi' => $kolam->id_lokasi,
-                'nama_lokasi' => $kolam->lokasiBudidaya?->nama_lokasi,
+                'id_lokasi' => (int) $kolam->id_lokasi,
+                'nama_lokasi' => $kolam->nama_lokasi,
                 'status_kolam' => $kolam->status,
                 'jumlah_siklus' => $siklusKolam->count(),
                 'kode_siklus_aktif' => $siklusAktif['kode_siklus'] ?? null,
@@ -239,36 +373,47 @@ class EvaluasiKinerjaService
     /**
      * Rincian total biaya produksi per kategori berdasarkan filter cakupan.
      */
-    public function rincianBiayaPerKategori(int $idPengguna, Request $request): array
+    public function rincianBiayaPerKategori(int $idPengguna, Request $request, ?array $daftarIdSiklus = null): array
     {
-        $query = BiayaProduksi::query()
-            ->selectRaw('kategori_biaya, COALESCE(SUM(total_biaya), 0) AS total_biaya')
-            ->whereHas('siklusBudidaya.kolam.lokasiBudidaya', fn ($q) => $q->where('id_pengguna', $idPengguna));
+        if ($daftarIdSiklus !== null) {
+            if (count($daftarIdSiklus) === 0) {
+                return [];
+            }
+            $query = DB::table('biaya_produksi AS b')
+                ->selectRaw('b.kategori_biaya, COALESCE(SUM(b.total_biaya), 0) AS total_biaya')
+                ->whereIn('b.id_siklus', $daftarIdSiklus);
+        } else {
+            $query = DB::table('biaya_produksi AS b')
+                ->join('siklus_budidaya AS s', 's.id_siklus', '=', 'b.id_siklus')
+                ->join('kolam AS k', 'k.id_kolam', '=', 's.id_kolam')
+                ->join('lokasi_budidaya AS l', 'l.id_lokasi', '=', 'k.id_lokasi')
+                ->selectRaw('b.kategori_biaya, COALESCE(SUM(b.total_biaya), 0) AS total_biaya')
+                ->where('l.id_pengguna', $idPengguna);
 
-        if ($request->filled('id_lokasi')) {
-            $idLokasi = (int) $request->query('id_lokasi');
-            $query->whereHas('siklusBudidaya.kolam', fn ($q) => $q->where('id_lokasi', $idLokasi));
+            if ($request->filled('id_lokasi')) {
+                $query->where('k.id_lokasi', (int) $request->query('id_lokasi'));
+            }
+            if ($request->filled('id_kolam')) {
+                $query->where('s.id_kolam', (int) $request->query('id_kolam'));
+            }
+            if ($request->filled('id_siklus')) {
+                $query->where('b.id_siklus', (int) $request->query('id_siklus'));
+            } elseif (!$request->boolean('sertakan_ditutup')) {
+                $query->where('s.status', '!=', 'ditutup');
+            }
         }
-        if ($request->filled('id_kolam')) {
-            $idKolam = (int) $request->query('id_kolam');
-            $query->whereHas('siklusBudidaya', fn ($q) => $q->where('id_kolam', $idKolam));
-        }
-        if ($request->filled('id_siklus')) {
-            $query->where('id_siklus', (int) $request->query('id_siklus'));
-        } elseif (!$request->boolean('sertakan_ditutup')) {
-            $query->whereHas('siklusBudidaya', fn ($q) => $q->where('status', '!=', 'ditutup'));
-        }
+
         if ($request->filled('kategori_biaya')) {
-            $query->where('kategori_biaya', strtolower((string) $request->query('kategori_biaya')));
+            $query->where('b.kategori_biaya', strtolower((string) $request->query('kategori_biaya')));
         }
         if ($request->filled('tanggal_mulai')) {
-            $query->where('tanggal_biaya', '>=', (string) $request->query('tanggal_mulai'));
+            $query->where('b.tanggal_biaya', '>=', (string) $request->query('tanggal_mulai'));
         }
         if ($request->filled('tanggal_selesai')) {
-            $query->where('tanggal_biaya', '<=', (string) $request->query('tanggal_selesai'));
+            $query->where('b.tanggal_biaya', '<=', (string) $request->query('tanggal_selesai'));
         }
 
-        return $query->groupBy('kategori_biaya')
+        return $query->groupBy('b.kategori_biaya')
             ->orderByDesc('total_biaya')
             ->get()
             ->map(fn ($row) => [
@@ -282,44 +427,56 @@ class EvaluasiKinerjaService
     /**
      * Hitung jumlah lokasi, kolam, siklus aktif, dan siklus dipanen sesuai cakupan.
      */
-    public function hitungJumlahEntitas(int $idPengguna, Request $request): array
+    public function hitungJumlahEntitas(int $idPengguna, Request $request, ?int $preloadedTotalKolam = null): array
     {
-        $totalLokasi = LokasiBudidaya::where('id_pengguna', $idPengguna)->count();
+        $totalLokasi = DB::table('lokasi_budidaya')
+            ->where('id_pengguna', $idPengguna)
+            ->count();
 
-        $kolamQuery = Kolam::whereHas('lokasiBudidaya', fn ($q) => $q->where('id_pengguna', $idPengguna));
+        if ($preloadedTotalKolam !== null) {
+            $totalKolam = $preloadedTotalKolam;
+        } else {
+            $kolamQuery = DB::table('kolam AS k')
+                ->join('lokasi_budidaya AS l', 'l.id_lokasi', '=', 'k.id_lokasi')
+                ->where('l.id_pengguna', $idPengguna);
+            if ($request->filled('id_lokasi')) {
+                $kolamQuery->where('k.id_lokasi', (int) $request->query('id_lokasi'));
+            }
+            if ($request->filled('id_kolam')) {
+                $kolamQuery->where('k.id_kolam', (int) $request->query('id_kolam'));
+            }
+            $totalKolam = $kolamQuery->count();
+        }
+
+        $siklusQuery = DB::table('siklus_budidaya AS s')
+            ->join('kolam AS k', 'k.id_kolam', '=', 's.id_kolam')
+            ->join('lokasi_budidaya AS l', 'l.id_lokasi', '=', 'k.id_lokasi')
+            ->where('l.id_pengguna', $idPengguna);
+
         if ($request->filled('id_lokasi')) {
-            $kolamQuery->where('id_lokasi', (int) $request->query('id_lokasi'));
+            $siklusQuery->where('k.id_lokasi', (int) $request->query('id_lokasi'));
         }
         if ($request->filled('id_kolam')) {
-            $kolamQuery->where('id_kolam', (int) $request->query('id_kolam'));
-        }
-        $totalKolam = $kolamQuery->count();
-
-        $siklusBase = SiklusBudidaya::whereHas('kolam.lokasiBudidaya', fn ($q) => $q->where('id_pengguna', $idPengguna));
-        if ($request->filled('id_lokasi')) {
-            $idLokasi = (int) $request->query('id_lokasi');
-            $siklusBase->whereHas('kolam', fn ($q) => $q->where('id_lokasi', $idLokasi));
-        }
-        if ($request->filled('id_kolam')) {
-            $siklusBase->where('id_kolam', (int) $request->query('id_kolam'));
+            $siklusQuery->where('s.id_kolam', (int) $request->query('id_kolam'));
         }
         if ($request->filled('id_siklus')) {
-            $siklusBase->where('id_siklus', (int) $request->query('id_siklus'));
+            $siklusQuery->where('s.id_siklus', (int) $request->query('id_siklus'));
         }
 
-        $jumlahSiklusAktif = (clone $siklusBase)->where('status', 'aktif')->count();
-        $jumlahSiklusDipanen = (clone $siklusBase)->where('status', 'dipanen')->count();
+        $siklusCounts = $siklusQuery
+            ->selectRaw("COALESCE(SUM(CASE WHEN s.status = 'aktif' THEN 1 ELSE 0 END), 0) AS aktif_count, COALESCE(SUM(CASE WHEN s.status = 'dipanen' THEN 1 ELSE 0 END), 0) AS dipanen_count")
+            ->first();
 
         return [
             'total_lokasi' => $totalLokasi,
             'total_kolam' => $totalKolam,
-            'jumlah_siklus_aktif' => $jumlahSiklusAktif,
-            'jumlah_siklus_dipanen' => $jumlahSiklusDipanen,
+            'jumlah_siklus_aktif' => (int) ($siklusCounts->aktif_count ?? 0),
+            'jumlah_siklus_dipanen' => (int) ($siklusCounts->dipanen_count ?? 0),
         ];
     }
 
     /**
-     * Mengambil log aktivitas terbaru lintas modul (kolam, siklus, pakan, biaya, panen, catatan) milik pengguna.
+     * Mengambil log aktivitas terbaru lintas modul (kolam, siklus, pakan, biaya, panen, catatan) milik pengguna dalam satu query UNION ALL.
      */
     public function aktivitasTerkini(int $idPengguna, Request $request, int $limit = 12): array
     {
@@ -327,159 +484,138 @@ class EvaluasiKinerjaService
         $idKolam = $request->filled('id_kolam') ? (int) $request->query('id_kolam') : null;
         $idSiklus = $request->filled('id_siklus') ? (int) $request->query('id_siklus') : null;
 
-        $items = [];
+        $kolamQuery = DB::table('kolam AS k')
+            ->join('lokasi_budidaya AS l', 'l.id_lokasi', '=', 'k.id_lokasi')
+            ->where('l.id_pengguna', $idPengguna)
+            ->when($idLokasi !== null, fn ($q) => $q->where('k.id_lokasi', $idLokasi))
+            ->when($idKolam !== null, fn ($q) => $q->where('k.id_kolam', $idKolam))
+            ->selectRaw("'kolam' AS tipe, k.id_kolam AS referensi_id, k.nama_kolam AS judul_utama, k.nama_kolam AS nama_kolam, k.jenis_kolam AS sub_a, k.status AS sub_b, CAST(k.luas_m2 AS DECIMAL(18,2)) AS num_a, CAST(0 AS DECIMAL(18,2)) AS num_b, NULL AS tgl_str, COALESCE(k.diperbarui_pada, k.dibuat_pada) AS waktu_raw")
+            ->orderByDesc(DB::raw('COALESCE(k.diperbarui_pada, k.dibuat_pada)'))
+            ->orderByDesc('k.id_kolam')
+            ->limit($limit);
 
-        $kolamQuery = Kolam::with('lokasiBudidaya')
-            ->whereHas('lokasiBudidaya', fn ($q) => $q->where('id_pengguna', $idPengguna));
-        if ($idLokasi !== null) {
-            $kolamQuery->where('id_lokasi', $idLokasi);
-        }
-        if ($idKolam !== null) {
-            $kolamQuery->where('id_kolam', $idKolam);
-        }
-        foreach ($kolamQuery->orderByDesc('diperbarui_pada')->orderByDesc('id_kolam')->limit(5)->get() as $kolam) {
-            $ts = $kolam->diperbarui_pada ?? $kolam->dibuat_pada;
-            $items[] = [
-                'tipe' => 'kolam',
-                'judul' => 'Kolam ' . $kolam->nama_kolam,
-                'deskripsi' => sprintf('%s • %s m² • Status %s', ucfirst($kolam->jenis_kolam), rtrim(rtrim(number_format((float) $kolam->luas_m2, 2, '.', ''), '0'), '.'), $kolam->status),
-                'waktu' => $ts?->toIso8601String(),
-                'nama_kolam' => $kolam->nama_kolam,
-                'referensi_id' => $kolam->id_kolam,
-                '_sort' => ($ts?->getTimestamp() ?? 0) * 1000000 + $kolam->id_kolam,
-            ];
-        }
+        $siklusQuery = DB::table('siklus_budidaya AS s')
+            ->join('kolam AS k', 'k.id_kolam', '=', 's.id_kolam')
+            ->join('lokasi_budidaya AS l', 'l.id_lokasi', '=', 'k.id_lokasi')
+            ->where('l.id_pengguna', $idPengguna)
+            ->when($idLokasi !== null, fn ($q) => $q->where('k.id_lokasi', $idLokasi))
+            ->when($idKolam !== null, fn ($q) => $q->where('s.id_kolam', $idKolam))
+            ->when($idSiklus !== null, fn ($q) => $q->where('s.id_siklus', $idSiklus))
+            ->selectRaw("'siklus' AS tipe, s.id_siklus AS referensi_id, s.nama_siklus AS judul_utama, k.nama_kolam AS nama_kolam, s.status AS sub_a, NULL AS sub_b, CAST(s.jumlah_tebar_awal AS DECIMAL(18,2)) AS num_a, CAST(0 AS DECIMAL(18,2)) AS num_b, NULL AS tgl_str, COALESCE(s.diperbarui_pada, s.dibuat_pada) AS waktu_raw")
+            ->orderByDesc(DB::raw('COALESCE(s.diperbarui_pada, s.dibuat_pada)'))
+            ->orderByDesc('s.id_siklus')
+            ->limit($limit);
 
-        $siklusQuery = SiklusBudidaya::with('kolam')
-            ->whereHas('kolam.lokasiBudidaya', fn ($q) => $q->where('id_pengguna', $idPengguna));
-        if ($idLokasi !== null) {
-            $siklusQuery->whereHas('kolam', fn ($q) => $q->where('id_lokasi', $idLokasi));
-        }
-        if ($idKolam !== null) {
-            $siklusQuery->where('id_kolam', $idKolam);
-        }
-        if ($idSiklus !== null) {
-            $siklusQuery->where('id_siklus', $idSiklus);
-        }
-        foreach ($siklusQuery->orderByDesc('diperbarui_pada')->orderByDesc('id_siklus')->limit(5)->get() as $siklus) {
-            $ts = $siklus->diperbarui_pada ?? $siklus->dibuat_pada;
-            $items[] = [
-                'tipe' => 'siklus',
-                'judul' => 'Siklus ' . $siklus->nama_siklus,
-                'deskripsi' => sprintf('Status %s • Tebar %d ekor', $siklus->status, (int) $siklus->jumlah_tebar_awal),
-                'waktu' => $ts?->toIso8601String(),
-                'nama_kolam' => $siklus->kolam?->nama_kolam,
-                'referensi_id' => $siklus->id_siklus,
-                '_sort' => ($ts?->getTimestamp() ?? 0) * 1000000 + $siklus->id_siklus,
-            ];
-        }
+        $pakanQuery = DB::table('pemberian_pakan AS p')
+            ->join('siklus_budidaya AS s', 's.id_siklus', '=', 'p.id_siklus')
+            ->join('kolam AS k', 'k.id_kolam', '=', 's.id_kolam')
+            ->join('lokasi_budidaya AS l', 'l.id_lokasi', '=', 'k.id_lokasi')
+            ->where('l.id_pengguna', $idPengguna)
+            ->when($idLokasi !== null, fn ($q) => $q->where('k.id_lokasi', $idLokasi))
+            ->when($idKolam !== null, fn ($q) => $q->where('s.id_kolam', $idKolam))
+            ->when($idSiklus !== null, fn ($q) => $q->where('p.id_siklus', $idSiklus))
+            ->selectRaw("'pakan' AS tipe, p.id_pemberian_pakan AS referensi_id, p.jenis_pakan AS judul_utama, k.nama_kolam AS nama_kolam, NULL AS sub_a, NULL AS sub_b, CAST(p.jumlah_pakan_kg AS DECIMAL(18,2)) AS num_a, CAST(0 AS DECIMAL(18,2)) AS num_b, DATE_FORMAT(p.tanggal_pemberian, '%Y-%m-%d') AS tgl_str, COALESCE(p.diperbarui_pada, p.dibuat_pada) AS waktu_raw")
+            ->orderByDesc('p.dibuat_pada')
+            ->orderByDesc('p.id_pemberian_pakan')
+            ->limit($limit);
 
-        $pakanQuery = PemberianPakan::with('siklusBudidaya.kolam')
-            ->whereHas('siklusBudidaya.kolam.lokasiBudidaya', fn ($q) => $q->where('id_pengguna', $idPengguna));
-        if ($idLokasi !== null) {
-            $pakanQuery->whereHas('siklusBudidaya.kolam', fn ($q) => $q->where('id_lokasi', $idLokasi));
-        }
-        if ($idKolam !== null) {
-            $pakanQuery->whereHas('siklusBudidaya', fn ($q) => $q->where('id_kolam', $idKolam));
-        }
-        if ($idSiklus !== null) {
-            $pakanQuery->where('id_siklus', $idSiklus);
-        }
-        foreach ($pakanQuery->orderByDesc('dibuat_pada')->orderByDesc('id_pemberian_pakan')->limit(5)->get() as $pakan) {
-            $ts = $pakan->diperbarui_pada ?? $pakan->dibuat_pada;
-            $kolamNama = $pakan->siklusBudidaya?->kolam?->nama_kolam ?? '-';
-            $items[] = [
-                'tipe' => 'pakan',
-                'judul' => 'Pakan ' . $pakan->jenis_pakan,
-                'deskripsi' => sprintf('%s kg • %s (%s)', number_format((float) $pakan->jumlah_pakan_kg, 2, '.', ''), $kolamNama, $pakan->tanggal_pemberian?->format('Y-m-d')),
-                'waktu' => $ts?->toIso8601String(),
-                'nama_kolam' => $kolamNama,
-                'referensi_id' => $pakan->id_pemberian_pakan,
-                '_sort' => ($ts?->getTimestamp() ?? 0) * 1000000 + $pakan->id_pemberian_pakan,
-            ];
-        }
+        $biayaQuery = DB::table('biaya_produksi AS b')
+            ->join('siklus_budidaya AS s', 's.id_siklus', '=', 'b.id_siklus')
+            ->join('kolam AS k', 'k.id_kolam', '=', 's.id_kolam')
+            ->join('lokasi_budidaya AS l', 'l.id_lokasi', '=', 'k.id_lokasi')
+            ->where('l.id_pengguna', $idPengguna)
+            ->when($idLokasi !== null, fn ($q) => $q->where('k.id_lokasi', $idLokasi))
+            ->when($idKolam !== null, fn ($q) => $q->where('s.id_kolam', $idKolam))
+            ->when($idSiklus !== null, fn ($q) => $q->where('b.id_siklus', $idSiklus))
+            ->selectRaw("'biaya' AS tipe, b.id_biaya AS referensi_id, b.nama_item AS judul_utama, k.nama_kolam AS nama_kolam, b.kategori_biaya AS sub_a, NULL AS sub_b, CAST(b.total_biaya AS DECIMAL(18,2)) AS num_a, CAST(0 AS DECIMAL(18,2)) AS num_b, NULL AS tgl_str, COALESCE(b.diperbarui_pada, b.dibuat_pada) AS waktu_raw")
+            ->orderByDesc('b.dibuat_pada')
+            ->orderByDesc('b.id_biaya')
+            ->limit($limit);
 
-        $biayaQuery = BiayaProduksi::with('siklusBudidaya.kolam')
-            ->whereHas('siklusBudidaya.kolam.lokasiBudidaya', fn ($q) => $q->where('id_pengguna', $idPengguna));
-        if ($idLokasi !== null) {
-            $biayaQuery->whereHas('siklusBudidaya.kolam', fn ($q) => $q->where('id_lokasi', $idLokasi));
-        }
-        if ($idKolam !== null) {
-            $biayaQuery->whereHas('siklusBudidaya', fn ($q) => $q->where('id_kolam', $idKolam));
-        }
-        if ($idSiklus !== null) {
-            $biayaQuery->where('id_siklus', $idSiklus);
-        }
-        foreach ($biayaQuery->orderByDesc('dibuat_pada')->orderByDesc('id_biaya')->limit(5)->get() as $biaya) {
-            $ts = $biaya->diperbarui_pada ?? $biaya->dibuat_pada;
-            $kolamNama = $biaya->siklusBudidaya?->kolam?->nama_kolam ?? '-';
-            $items[] = [
-                'tipe' => 'biaya',
-                'judul' => 'Biaya ' . $biaya->nama_item,
-                'deskripsi' => sprintf('%s • Rp %s (%s)', ucfirst($biaya->kategori_biaya), number_format((float) $biaya->total_biaya, 0, ',', '.'), $kolamNama),
-                'waktu' => $ts?->toIso8601String(),
-                'nama_kolam' => $kolamNama,
-                'referensi_id' => $biaya->id_biaya,
-                '_sort' => ($ts?->getTimestamp() ?? 0) * 1000000 + $biaya->id_biaya,
-            ];
-        }
+        $panenQuery = DB::table('panen AS pn')
+            ->join('siklus_budidaya AS s', 's.id_siklus', '=', 'pn.id_siklus')
+            ->join('kolam AS k', 'k.id_kolam', '=', 's.id_kolam')
+            ->join('lokasi_budidaya AS l', 'l.id_lokasi', '=', 'k.id_lokasi')
+            ->where('l.id_pengguna', $idPengguna)
+            ->when($idLokasi !== null, fn ($q) => $q->where('k.id_lokasi', $idLokasi))
+            ->when($idKolam !== null, fn ($q) => $q->where('s.id_kolam', $idKolam))
+            ->when($idSiklus !== null, fn ($q) => $q->where('pn.id_siklus', $idSiklus))
+            ->selectRaw("'panen' AS tipe, pn.id_panen AS referensi_id, k.nama_kolam AS judul_utama, k.nama_kolam AS nama_kolam, NULL AS sub_a, NULL AS sub_b, CAST(pn.total_berat_kg AS DECIMAL(18,2)) AS num_a, CAST(pn.total_pendapatan AS DECIMAL(18,2)) AS num_b, NULL AS tgl_str, COALESCE(pn.diperbarui_pada, pn.dibuat_pada) AS waktu_raw")
+            ->orderByDesc('pn.dibuat_pada')
+            ->orderByDesc('pn.id_panen')
+            ->limit($limit);
 
-        $panenQuery = Panen::with('siklusBudidaya.kolam')
-            ->whereHas('siklusBudidaya.kolam.lokasiBudidaya', fn ($q) => $q->where('id_pengguna', $idPengguna));
-        if ($idLokasi !== null) {
-            $panenQuery->whereHas('siklusBudidaya.kolam', fn ($q) => $q->where('id_lokasi', $idLokasi));
-        }
-        if ($idKolam !== null) {
-            $panenQuery->whereHas('siklusBudidaya', fn ($q) => $q->where('id_kolam', $idKolam));
-        }
-        if ($idSiklus !== null) {
-            $panenQuery->where('id_siklus', $idSiklus);
-        }
-        foreach ($panenQuery->orderByDesc('dibuat_pada')->orderByDesc('id_panen')->limit(5)->get() as $panen) {
-            $ts = $panen->diperbarui_pada ?? $panen->dibuat_pada;
-            $kolamNama = $panen->siklusBudidaya?->kolam?->nama_kolam ?? '-';
-            $items[] = [
-                'tipe' => 'panen',
-                'judul' => 'Panen ' . $kolamNama,
-                'deskripsi' => sprintf('%s kg • Rp %s', number_format((float) $panen->total_berat_kg, 2, '.', ''), number_format((float) $panen->total_pendapatan, 0, ',', '.')),
-                'waktu' => $ts?->toIso8601String(),
-                'nama_kolam' => $kolamNama,
-                'referensi_id' => $panen->id_panen,
-                '_sort' => ($ts?->getTimestamp() ?? 0) * 1000000 + $panen->id_panen,
-            ];
-        }
-
-        $catatanQuery = Catatan::with('kolam')->where('id_pengguna', $idPengguna);
-        if ($idKolam !== null) {
-            $catatanQuery->where('id_kolam', $idKolam);
-        } elseif ($idLokasi !== null) {
-            $catatanQuery->where(function ($q) use ($idLokasi) {
-                $q->whereNull('id_kolam')
-                    ->orWhereHas('kolam', fn ($kq) => $kq->where('id_lokasi', $idLokasi));
-            });
-        }
-        foreach ($catatanQuery->orderByDesc('diperbarui_pada')->orderByDesc('id_catatan')->limit(5)->get() as $catatan) {
-            $ts = $catatan->diperbarui_pada ?? $catatan->dibuat_pada;
-            $items[] = [
-                'tipe' => 'catatan',
-                'judul' => $catatan->judul,
-                'deskripsi' => sprintf('Catatan (%s) • %s', ucfirst(str_replace('_', ' ', $catatan->kategori ?? 'umum')), $catatan->kolam?->nama_kolam ?? 'Umum'),
-                'waktu' => $ts?->toIso8601String(),
-                'nama_kolam' => $catatan->kolam?->nama_kolam,
-                'referensi_id' => $catatan->id_catatan,
-                '_sort' => ($ts?->getTimestamp() ?? 0) * 1000000 + $catatan->id_catatan,
-            ];
-        }
-
-        usort($items, fn (array $a, array $b) => $b['_sort'] <=> $a['_sort']);
-
-        return collect($items)
-            ->take($limit)
-            ->map(function (array $row) {
-                unset($row['_sort']);
-                return $row;
+        $catatanQuery = DB::table('catatan AS c')
+            ->leftJoin('kolam AS k', 'k.id_kolam', '=', 'c.id_kolam')
+            ->where('c.id_pengguna', $idPengguna)
+            ->when($idKolam !== null, fn ($q) => $q->where('c.id_kolam', $idKolam))
+            ->when($idKolam === null && $idLokasi !== null, function ($q) use ($idLokasi) {
+                $q->where(function ($sub) use ($idLokasi) {
+                    $sub->whereNull('c.id_kolam')->orWhere('k.id_lokasi', $idLokasi);
+                });
             })
-            ->values()
-            ->all();
+            ->selectRaw("'catatan' AS tipe, c.id_catatan AS referensi_id, c.judul AS judul_utama, k.nama_kolam AS nama_kolam, c.kategori AS sub_a, NULL AS sub_b, CAST(0 AS DECIMAL(18,2)) AS num_a, CAST(0 AS DECIMAL(18,2)) AS num_b, NULL AS tgl_str, COALESCE(c.diperbarui_pada, c.dibuat_pada) AS waktu_raw")
+            ->orderByDesc(DB::raw('COALESCE(c.diperbarui_pada, c.dibuat_pada)'))
+            ->orderByDesc('c.id_catatan')
+            ->limit($limit);
+
+        $union = $kolamQuery
+            ->unionAll($siklusQuery)
+            ->unionAll($pakanQuery)
+            ->unionAll($biayaQuery)
+            ->unionAll($panenQuery)
+            ->unionAll($catatanQuery);
+
+        $rows = DB::query()
+            ->fromSub($union, 'aktivitas_gabungan')
+            ->orderByDesc('waktu_raw')
+            ->orderByDesc('referensi_id')
+            ->limit($limit)
+            ->get();
+
+        $hasil = [];
+        foreach ($rows as $row) {
+            $waktuIso = $row->waktu_raw ? Carbon::parse((string) $row->waktu_raw)->toIso8601String() : null;
+            $kolamNama = $row->nama_kolam ?: '-';
+
+            [$judul, $deskripsi] = match ($row->tipe) {
+                'kolam' => [
+                    'Kolam ' . $row->judul_utama,
+                    sprintf('%s • %s m² • Status %s', ucfirst((string) $row->sub_a), rtrim(rtrim(number_format((float) $row->num_a, 2, '.', ''), '0'), '.'), (string) $row->sub_b),
+                ],
+                'siklus' => [
+                    'Siklus ' . $row->judul_utama,
+                    sprintf('Status %s • Tebar %d ekor', (string) $row->sub_a, (int) $row->num_a),
+                ],
+                'pakan' => [
+                    'Pakan ' . $row->judul_utama,
+                    sprintf('%s kg • %s (%s)', number_format((float) $row->num_a, 2, '.', ''), $kolamNama, (string) ($row->tgl_str ?? '')),
+                ],
+                'biaya' => [
+                    'Biaya ' . $row->judul_utama,
+                    sprintf('%s • Rp %s (%s)', ucfirst((string) $row->sub_a), number_format((float) $row->num_a, 0, ',', '.'), $kolamNama),
+                ],
+                'panen' => [
+                    'Panen ' . $kolamNama,
+                    sprintf('%s kg • Rp %s', number_format((float) $row->num_a, 2, '.', ''), number_format((float) $row->num_b, 0, ',', '.')),
+                ],
+                'catatan' => [
+                    (string) $row->judul_utama,
+                    sprintf('Catatan (%s) • %s', ucfirst(str_replace('_', ' ', (string) ($row->sub_a ?? 'umum'))), $row->nama_kolam ?? 'Umum'),
+                ],
+                default => [(string) $row->judul_utama, ''],
+            };
+
+            $hasil[] = [
+                'tipe' => $row->tipe,
+                'judul' => $judul,
+                'deskripsi' => $deskripsi,
+                'waktu' => $waktuIso,
+                'nama_kolam' => $row->nama_kolam,
+                'referensi_id' => (int) $row->referensi_id,
+            ];
+        }
+
+        return $hasil;
     }
 }

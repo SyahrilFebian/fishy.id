@@ -10,15 +10,31 @@ import android.print.PrintManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * Generates real PDF, Excel (.xlsx), and native Android Print jobs from tabular Nila-ku reports.
+ * Generates real PDF, Excel (.xlsx), and native Android Print jobs from tabular Fishy.id reports.
  */
 object ReportExporter {
+
+    suspend fun exportPdfAndShareAsync(
+        context: Context,
+        title: String,
+        subtitle: String,
+        headers: List<String>,
+        rows: List<List<String>>
+    ): File {
+        val file = withContext(Dispatchers.IO) {
+            generatePdfFile(context, title, subtitle, headers, rows)
+        }
+        openOrShareFile(context, file, "application/pdf", "Bagikan / Buka Laporan PDF")
+        return file
+    }
 
     fun exportPdfAndShare(
         context: Context,
@@ -27,8 +43,20 @@ object ReportExporter {
         headers: List<String>,
         rows: List<List<String>>
     ): File {
+        val file = generatePdfFile(context, title, subtitle, headers, rows)
+        openOrShareFile(context, file, "application/pdf", "Bagikan / Buka Laporan PDF")
+        return file
+    }
+
+    private fun generatePdfFile(
+        context: Context,
+        title: String,
+        subtitle: String,
+        headers: List<String>,
+        rows: List<List<String>>
+    ): File {
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
-        val file = File(dir, "laporan_nilaku_${System.currentTimeMillis()}.pdf")
+        val file = File(dir, "laporan_fishyid_${System.currentTimeMillis()}.pdf")
 
         val pdf = PdfDocument()
         val pageWidth = 842 // A4 landscape width in points
@@ -70,7 +98,7 @@ object ReportExporter {
 
             // Branded Blue Header
             canvas.drawRect(0f, 0f, pageWidth.toFloat(), 68f, headerBgPaint)
-            canvas.drawText("NILA-KU • $title", margin, 30f, titlePaint)
+            canvas.drawText("Fishy.id • $title", margin, 30f, titlePaint)
             canvas.drawText(subtitle, margin, 50f, subtitlePaint)
 
             var y = 86f
@@ -112,8 +140,24 @@ object ReportExporter {
 
         FileOutputStream(file).use { pdf.writeTo(it) }
         pdf.close()
+        return file
+    }
 
-        openOrShareFile(context, file, "application/pdf", "Bagikan / Buka Laporan PDF")
+    suspend fun exportExcelAndShareAsync(
+        context: Context,
+        title: String,
+        headers: List<String>,
+        rows: List<List<String>>
+    ): File {
+        val file = withContext(Dispatchers.IO) {
+            generateExcelFile(context, title, headers, rows)
+        }
+        openOrShareFile(
+            context,
+            file,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Bagikan / Buka Laporan Excel"
+        )
         return file
     }
 
@@ -123,11 +167,27 @@ object ReportExporter {
         headers: List<String>,
         rows: List<List<String>>
     ): File {
+        val file = generateExcelFile(context, title, headers, rows)
+        openOrShareFile(
+            context,
+            file,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Bagikan / Buka Laporan Excel"
+        )
+        return file
+    }
+
+    private fun generateExcelFile(
+        context: Context,
+        title: String,
+        headers: List<String>,
+        rows: List<List<String>>
+    ): File {
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
-        val file = File(dir, "laporan_nilaku_${System.currentTimeMillis()}.xlsx")
+        val file = File(dir, "laporan_fishyid_${System.currentTimeMillis()}.xlsx")
 
         val allRows = buildList {
-            add(listOf("NILA-KU: $title"))
+            add(listOf("Fishy.id: $title"))
             add(headers)
             addAll(rows)
         }
@@ -158,7 +218,7 @@ object ReportExporter {
                 """<?xml version="1.0" encoding="UTF-8"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
-    <sheet name="Laporan Nila-ku" sheetId="1" r:id="rId1"/>
+    <sheet name="Laporan Fishy.id" sheetId="1" r:id="rId1"/>
   </sheets>
 </workbook>"""
             )
@@ -172,13 +232,6 @@ object ReportExporter {
             )
             writeZipEntry(zip, "xl/worksheets/sheet1.xml", buildWorksheetXml(allRows))
         }
-
-        openOrShareFile(
-            context,
-            file,
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "Bagikan / Buka Laporan Excel"
-        )
         return file
     }
 
@@ -198,7 +251,7 @@ object ReportExporter {
             append("td{border-bottom:1px solid #C7D6DF;padding:6px;}")
             append("tr:nth-child(even){background:#F6F9FB;}")
             append("</style></head><body>")
-            append("<h2>Nila-ku — ${escapeXml(title)}</h2>")
+            append("<h2>Fishy.id — ${escapeXml(title)}</h2>")
             append("<p>${escapeXml(subtitle)}</p>")
             append("<table><thead><tr>")
             headers.forEach { append("<th>${escapeXml(it)}</th>") }
@@ -221,8 +274,8 @@ object ReportExporter {
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
                 val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
-                val adapter = view.createPrintDocumentAdapter("Laporan_Nilaku")
-                printManager.print("Laporan Nila-ku - $title", adapter, PrintAttributes.Builder().build())
+                val adapter = view.createPrintDocumentAdapter("Laporan_Fishyid")
+                printManager.print("Laporan Fishy.id - $title", adapter, PrintAttributes.Builder().build())
             }
         }
         webView.loadDataWithBaseURL(null, html, "text/HTML", "UTF-8", null)

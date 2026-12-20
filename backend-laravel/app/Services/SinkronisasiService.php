@@ -51,6 +51,7 @@ class SinkronisasiService
             ->get();
 
         $kolam = Kolam::query()
+            ->select('kolam.*')
             ->with('lokasiBudidaya')
             ->whereHas('lokasiBudidaya', fn ($q) => $q->where('id_pengguna', $idPengguna))
             ->selectSub(function ($sub) {

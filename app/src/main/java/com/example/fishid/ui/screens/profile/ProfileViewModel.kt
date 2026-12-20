@@ -8,8 +8,16 @@ import androidx.lifecycle.viewModelScope
 import com.example.fishid.data.local.TokenManager
 import com.example.fishid.data.model.UserDto
 import com.example.fishid.data.repository.AuthRepository
+import com.example.fishid.data.repository.AuthSessionStore
+import com.example.fishid.data.repository.toSessionStore
 import com.example.fishid.ui.state.UiState
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.internal.platform.Platform
 
 object ProfileValidator {
     private val PHONE_REGEX = Regex("^[0-9+\\-\\s()]{6,20}$")
@@ -40,17 +48,29 @@ object ProfileValidator {
     }
 }
 
-class ProfileViewModel(
+class ProfileViewModel internal constructor(
     private val authRepository: AuthRepository,
-    private val tokenManager: TokenManager
+    private val sessionStore: AuthSessionStore,
+    autoLoad: Boolean = true,
+    private val externalScope: CoroutineScope? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L }
 ) : ViewModel() {
 
-    var user by mutableStateOf(tokenManager.getCachedUser())
+    constructor(
+        authRepository: AuthRepository,
+        tokenManager: TokenManager
+    ) : this(
+        authRepository = authRepository,
+        sessionStore = tokenManager.toSessionStore(),
+        autoLoad = true,
+        externalScope = null
+    )
+
+    var user by mutableStateOf(sessionStore.getCachedUser())
         private set
 
-    var avatarBytes by mutableStateOf<ByteArray?>(
-        tokenManager.loadCachedAvatar(tokenManager.getUserPhotoUrl().ifBlank { null })
-    )
+    var avatarBytes by mutableStateOf<ByteArray?>(null)
         private set
 
     var isLoadingProfile by mutableStateOf(false)
@@ -68,30 +88,101 @@ class ProfileViewModel(
     var passwordState by mutableStateOf<UiState<String>>(UiState.Idle)
         private set
 
+    var onProfileUpdated: ((UserDto) -> Unit)? = null
+
+    private val workScope: CoroutineScope
+        get() = externalScope ?: viewModelScope
+
+    private var lastProfileSyncMs: Long = 0L
+    private var isDirty: Boolean = false
+    private var inFlightProfileLoad: Boolean = false
+    private var activeLoadJob: Job? = null
+    private var loadGeneration: Long = 0L
+
+    private fun nowMs(): Long = clockMs()
+
     init {
-        loadProfile()
+        if (autoLoad) {
+            workScope.launch {
+                val cached = withContext(ioDispatcher) {
+                    sessionStore.loadCachedAvatar(user.photoUrl)
+                }
+                if (avatarBytes == null && cached != null) {
+                    avatarBytes = cached
+                }
+                loadProfile()
+            }
+        }
+    }
+
+    fun markDirty() {
+        isDirty = true
+        lastProfileSyncMs = 0L
     }
 
     fun refreshFromCache() {
-        val cached = tokenManager.getCachedUser()
+        val cached = sessionStore.getCachedUser()
         user = cached
-        avatarBytes = tokenManager.loadCachedAvatar(cached.photoUrl)
+        workScope.launch {
+            avatarBytes = withContext(ioDispatcher) {
+                sessionStore.loadCachedAvatar(cached.photoUrl)
+            }
+        }
     }
 
-    fun loadProfile() {
-        if (isLoadingProfile) return
-        viewModelScope.launch {
-            isLoadingProfile = true
+    fun refreshIfStale(maxAgeMs: Long = 30_000L, silent: Boolean = false) {
+        if (inFlightProfileLoad || isLoadingProfile) return
+        if (isDirty || lastProfileSyncMs == 0L || !profileError.isNullOrBlank() || (nowMs() - lastProfileSyncMs) >= maxAgeMs) {
+            loadProfile(silent = silent)
+        }
+    }
+
+    fun onServerConfigChanged() {
+        isDirty = true
+        lastProfileSyncMs = 0L
+        profileError = null
+        loadProfile(force = true)
+    }
+
+    fun loadProfile(force: Boolean = false, silent: Boolean = false) {
+        if (!force && (inFlightProfileLoad || isLoadingProfile)) return
+        if (force && (inFlightProfileLoad || isLoadingProfile) && activeLoadJob?.isActive == true) {
+            activeLoadJob?.cancel()
+        }
+        loadGeneration += 1L
+        val currentGeneration = loadGeneration
+        activeLoadJob = workScope.launch {
+            inFlightProfileLoad = true
+            if (!silent) {
+                isLoadingProfile = true
+            }
             profileError = null
-            authRepository.fetchProfile()
-                .onSuccess { freshUser ->
-                    user = freshUser
-                    avatarBytes = authRepository.loadProfilePhotoBytes(freshUser.photoUrl)
+            try {
+                val previousPhotoUrl = user.photoUrl
+                authRepository.fetchProfile()
+                    .onSuccess { freshUser ->
+                        if (currentGeneration != loadGeneration) return@onSuccess
+                        user = freshUser
+                        isDirty = false
+                        profileError = null
+                        lastProfileSyncMs = nowMs()
+                        if (freshUser.photoUrl.isNullOrBlank()) {
+                            avatarBytes = null
+                        } else if (freshUser.photoUrl != previousPhotoUrl || avatarBytes == null) {
+                            avatarBytes = authRepository.loadProfilePhotoBytes(freshUser.photoUrl)
+                        }
+                        onProfileUpdated?.invoke(freshUser)
+                    }
+                    .onFailure { err ->
+                        if (currentGeneration != loadGeneration) return@onFailure
+                        profileError = err.message ?: "Gagal memuat profil terbaru"
+                    }
+            } finally {
+                if (currentGeneration == loadGeneration) {
+                    inFlightProfileLoad = false
+                    isLoadingProfile = false
                 }
-                .onFailure { err ->
-                    profileError = err.message ?: "Gagal memuat profil terbaru"
-                }
-            isLoadingProfile = false
+            }
         }
     }
 
@@ -102,52 +193,82 @@ class ProfileViewModel(
             saveState = UiState.Error(validationError)
             return
         }
-        viewModelScope.launch {
+        workScope.launch {
             saveState = UiState.Loading
-            authRepository.updateProfile(
-                name = name,
-                phone = phone.ifBlank { null },
-                address = address.ifBlank { null }
-            )
-                .onSuccess { updated ->
-                    user = updated
-                    saveState = UiState.Success("Profil berhasil diperbarui")
+            try {
+                authRepository.updateProfile(
+                    name = name,
+                    phone = phone.ifBlank { null },
+                    address = address.ifBlank { null }
+                )
+                    .onSuccess { updated ->
+                        user = updated
+                        isDirty = false
+                        profileError = null
+                        lastProfileSyncMs = nowMs()
+                        saveState = UiState.Success("Profil berhasil diperbarui")
+                        onProfileUpdated?.invoke(updated)
+                    }
+                    .onFailure { err ->
+                        saveState = UiState.Error(err.message ?: "Gagal memperbarui profil")
+                    }
+            } finally {
+                if (saveState is UiState.Loading) {
+                    saveState = UiState.Idle
                 }
-                .onFailure { err ->
-                    saveState = UiState.Error(err.message ?: "Gagal memperbarui profil")
-                }
+            }
         }
     }
 
     fun uploadPhoto(jpegBytes: ByteArray) {
         if (photoState is UiState.Loading) return
-        viewModelScope.launch {
+        workScope.launch {
             photoState = UiState.Loading
-            authRepository.uploadProfilePhoto(jpegBytes)
-                .onSuccess { updated ->
-                    user = updated
-                    avatarBytes = jpegBytes
-                    photoState = UiState.Success("Foto profil berhasil diperbarui")
+            try {
+                authRepository.uploadProfilePhoto(jpegBytes)
+                    .onSuccess { updated ->
+                        user = updated
+                        avatarBytes = jpegBytes
+                        isDirty = false
+                        profileError = null
+                        lastProfileSyncMs = nowMs()
+                        photoState = UiState.Success("Foto profil berhasil diperbarui")
+                        onProfileUpdated?.invoke(updated)
+                    }
+                    .onFailure { err ->
+                        photoState = UiState.Error(err.message ?: "Gagal mengunggah foto profil")
+                    }
+            } finally {
+                if (photoState is UiState.Loading) {
+                    photoState = UiState.Idle
                 }
-                .onFailure { err ->
-                    photoState = UiState.Error(err.message ?: "Gagal mengunggah foto profil")
-                }
+            }
         }
     }
 
     fun deletePhoto() {
         if (photoState is UiState.Loading) return
-        viewModelScope.launch {
+        workScope.launch {
             photoState = UiState.Loading
-            authRepository.deleteProfilePhoto()
-                .onSuccess { updated ->
-                    user = updated
-                    avatarBytes = null
-                    photoState = UiState.Success("Foto profil dikembalikan ke default")
+            try {
+                authRepository.deleteProfilePhoto()
+                    .onSuccess { updated ->
+                        user = updated
+                        avatarBytes = null
+                        isDirty = false
+                        profileError = null
+                        lastProfileSyncMs = nowMs()
+                        photoState = UiState.Success("Foto profil dikembalikan ke default")
+                        onProfileUpdated?.invoke(updated)
+                    }
+                    .onFailure { err ->
+                        photoState = UiState.Error(err.message ?: "Gagal menghapus foto profil")
+                    }
+            } finally {
+                if (photoState is UiState.Loading) {
+                    photoState = UiState.Idle
                 }
-                .onFailure { err ->
-                    photoState = UiState.Error(err.message ?: "Gagal menghapus foto profil")
-                }
+            }
         }
     }
 
@@ -158,15 +279,35 @@ class ProfileViewModel(
             passwordState = UiState.Error(validationError)
             return
         }
-        viewModelScope.launch {
+        // Prioritaskan request ganti kata sandi bila pemuatan profil latar belakang masih berjalan.
+        if ((inFlightProfileLoad || isLoadingProfile) && activeLoadJob?.isActive == true) {
+            activeLoadJob?.cancel()
+            inFlightProfileLoad = false
+            isLoadingProfile = false
+        }
+        val startNs = System.nanoTime()
+        runCatching { Platform.get().log("ProfileViewModel: changePassword dimulai") }
+        workScope.launch {
             passwordState = UiState.Loading
-            authRepository.changePassword(oldPassword, newPassword, confirmPassword)
-                .onSuccess {
-                    passwordState = UiState.Success("Password berhasil diperbarui")
+            try {
+                authRepository.changePassword(oldPassword, newPassword, confirmPassword)
+                    .onSuccess {
+                        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                        runCatching { Platform.get().log("ProfileViewModel: changePassword berhasil (${elapsedMs}ms)") }
+                        passwordState = UiState.Success("Password berhasil diperbarui")
+                    }
+                    .onFailure { err ->
+                        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                        runCatching {
+                            Platform.get().log("ProfileViewModel: changePassword gagal (${elapsedMs}ms, ${err::class.java.simpleName})")
+                        }
+                        passwordState = UiState.Error(err.message ?: "Gagal mengubah password")
+                    }
+            } finally {
+                if (passwordState is UiState.Loading) {
+                    passwordState = UiState.Idle
                 }
-                .onFailure { err ->
-                    passwordState = UiState.Error(err.message ?: "Gagal mengubah password")
-                }
+            }
         }
     }
 

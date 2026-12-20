@@ -13,6 +13,10 @@ object ServerUrlResolver {
         pattern = """("(?:kata_sandi|kata_sandi_konfirmasi|kata_sandi_lama|kata_sandi_baru|kata_sandi_baru_confirmation|kata_sandi_hash|password|password_confirmation|token|access_token|refresh_token)"\s*:\s*)"([^"\\]*(?:\\.[^"\\]*)*)${'"'}""",
         options = setOf(RegexOption.IGNORE_CASE)
     )
+    private val BEARER_TOKEN_REGEX = Regex(
+        pattern = """\bBearer\s+[A-Za-z0-9\-_=]+\.[A-Za-z0-9\-_=]+\.[A-Za-z0-9\-_=]+\b""",
+        options = setOf(RegexOption.IGNORE_CASE)
+    )
 
     fun isLegacyNodeUrl(url: String): Boolean =
         url.contains(":3000") || url.contains("/api/v1")
@@ -156,10 +160,11 @@ object ServerUrlResolver {
         val maskedJson = SENSITIVE_JSON_FIELD_REGEX.replace(line) { match ->
             "${match.groupValues[1]}\"***\""
         }
-        return if (maskedJson.startsWith("Authorization:", ignoreCase = true)) {
+        val maskedBearer = BEARER_TOKEN_REGEX.replace(maskedJson, "Bearer ***")
+        return if (maskedBearer.startsWith("Authorization:", ignoreCase = true)) {
             "Authorization: Bearer ***"
         } else {
-            maskedJson
+            maskedBearer
         }
     }
 }

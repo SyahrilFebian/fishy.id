@@ -8,11 +8,23 @@ import androidx.lifecycle.viewModelScope
 import com.example.fishid.data.model.ChatbotDraftDto
 import com.example.fishid.data.model.ChatbotMessageDto
 import com.example.fishid.data.remote.PremiumRequiredException
+import com.example.fishid.data.repository.ChatbotDataSource
 import com.example.fishid.data.repository.NilaRepository
 import com.example.fishid.ui.state.UiState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-class ChatbotViewModel(private val repository: NilaRepository) : ViewModel() {
+class ChatbotViewModel internal constructor(
+    private val dataSource: ChatbotDataSource,
+    autoLoad: Boolean = true,
+    private val externalScope: CoroutineScope? = null
+) : ViewModel() {
+
+    constructor(repository: NilaRepository, autoLoad: Boolean = true) : this(
+        dataSource = repository,
+        autoLoad = autoLoad,
+        externalScope = null
+    )
 
     var messagesState by mutableStateOf<UiState<List<ChatbotMessageDto>>>(UiState.Loading)
         private set
@@ -32,14 +44,19 @@ class ChatbotViewModel(private val repository: NilaRepository) : ViewModel() {
     var actionFeedback by mutableStateOf<String?>(null)
         private set
 
+    private val workScope: CoroutineScope
+        get() = externalScope ?: viewModelScope
+
     init {
-        loadMessages()
+        if (autoLoad) {
+            loadMessages()
+        }
     }
 
     fun loadMessages() {
-        viewModelScope.launch {
+        workScope.launch {
             messagesState = UiState.Loading
-            repository.getChatbotMessages()
+            dataSource.getChatbotMessages()
                 .onSuccess { resp ->
                     activeDraft = resp.activeDraft
                     messagesState = UiState.Success(resp.messages)
@@ -53,66 +70,75 @@ class ChatbotViewModel(private val repository: NilaRepository) : ViewModel() {
     fun sendMessage(text: String, onSuccessClearInput: () -> Unit = {}, onRecordSaved: () -> Unit = {}) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || isSending) return
-        viewModelScope.launch {
-            isSending = true
-            isPremiumLocked = false
-            val currentDraftId = if (activeDraft?.status == "perlu_klarifikasi") activeDraft?.id else null
-            repository.sendChatbotMessage(trimmed, currentDraftId)
-                .onSuccess { resp ->
-                    activeDraft = resp.draft
-                    messagesState = UiState.Success(resp.messages)
-                    onSuccessClearInput()
-                    if (resp.draft?.status == "dikonfirmasi") {
-                        actionFeedback = "Pencatatan berhasil disimpan ke database!"
-                        onRecordSaved()
+        isSending = true
+        isPremiumLocked = false
+        workScope.launch {
+            try {
+                val currentDraftId = if (activeDraft?.status == "perlu_klarifikasi") activeDraft?.id else null
+                dataSource.sendChatbotMessage(trimmed, currentDraftId)
+                    .onSuccess { resp ->
+                        activeDraft = resp.draft
+                        messagesState = UiState.Success(resp.messages)
+                        onSuccessClearInput()
+                        if (resp.draft?.status == "dikonfirmasi") {
+                            actionFeedback = "Pencatatan berhasil disimpan ke database!"
+                            onRecordSaved()
+                        }
                     }
-                }
-                .onFailure { err ->
-                    if (err is PremiumRequiredException) {
-                        isPremiumLocked = true
-                        premiumLockMessage = err.message
-                    } else {
-                        actionFeedback = err.message ?: "Gagal memproses pesan"
+                    .onFailure { err ->
+                        if (err is PremiumRequiredException) {
+                            isPremiumLocked = true
+                            premiumLockMessage = err.message
+                        } else {
+                            actionFeedback = err.message ?: "Gagal memproses pesan"
+                        }
                     }
-                }
-            isSending = false
+            } finally {
+                isSending = false
+            }
         }
     }
 
     fun confirmActiveDraft(onRecordSaved: () -> Unit = {}) {
         val draftId = activeDraft?.id ?: return
         if (isSending) return
-        viewModelScope.launch {
-            isSending = true
-            repository.confirmChatbotDraft(draftId)
-                .onSuccess { resp ->
-                    activeDraft = resp.draft
-                    messagesState = UiState.Success(resp.messages)
-                    actionFeedback = resp.botMessage.ifBlank { "Pencatatan berhasil disimpan!" }
-                    onRecordSaved()
-                }
-                .onFailure { err ->
-                    actionFeedback = err.message ?: "Gagal menyimpan pencatatan"
-                }
-            isSending = false
+        isSending = true
+        workScope.launch {
+            try {
+                dataSource.confirmChatbotDraft(draftId)
+                    .onSuccess { resp ->
+                        activeDraft = resp.draft
+                        messagesState = UiState.Success(resp.messages)
+                        actionFeedback = resp.botMessage.ifBlank { "Pencatatan berhasil disimpan!" }
+                        onRecordSaved()
+                    }
+                    .onFailure { err ->
+                        actionFeedback = err.message ?: "Gagal menyimpan pencatatan"
+                    }
+            } finally {
+                isSending = false
+            }
         }
     }
 
     fun cancelActiveDraft() {
         val draftId = activeDraft?.id ?: return
         if (isSending) return
-        viewModelScope.launch {
-            isSending = true
-            repository.cancelChatbotDraft(draftId)
-                .onSuccess { resp ->
-                    activeDraft = resp.draft
-                    messagesState = UiState.Success(resp.messages)
-                    actionFeedback = "Draft pencatatan dibatalkan"
-                }
-                .onFailure { err ->
-                    actionFeedback = err.message ?: "Gagal membatalkan draft"
-                }
-            isSending = false
+        isSending = true
+        workScope.launch {
+            try {
+                dataSource.cancelChatbotDraft(draftId)
+                    .onSuccess { resp ->
+                        activeDraft = resp.draft
+                        messagesState = UiState.Success(resp.messages)
+                        actionFeedback = "Draft pencatatan dibatalkan"
+                    }
+                    .onFailure { err ->
+                        actionFeedback = err.message ?: "Gagal membatalkan draft"
+                    }
+            } finally {
+                isSending = false
+            }
         }
     }
 

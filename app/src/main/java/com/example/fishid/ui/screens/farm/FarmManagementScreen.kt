@@ -27,11 +27,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.fishid.data.model.*
+import com.example.fishid.data.sync.SyncStatusUi
 import com.example.fishid.ui.components.*
 import com.example.fishid.ui.state.UiState
+import com.example.fishid.ui.theme.NilaBlueContainer
 import com.example.fishid.ui.theme.NilaBluePrimary
 import com.example.fishid.ui.theme.NilaGreenDarkVariant
 import com.example.fishid.ui.theme.NilaGreenSecondary
@@ -51,6 +54,9 @@ fun FarmManagementScreen(
     subTab: FarmSubTab = FarmSubTab.PONDS,
     onSelectSubTab: (FarmSubTab) -> Unit = {},
     subscription: SubscriptionSummaryDto? = null,
+    syncStatus: SyncStatusUi? = null,
+    onSyncNow: () -> Unit = {},
+    onResolveConflicts: () -> Unit = {},
     onOpenSubscription: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -83,6 +89,10 @@ fun FarmManagementScreen(
     }
 
     val actionState = viewModel.actionState
+    LaunchedEffect(viewModel, subTab) {
+        viewModel.refreshIfNeeded(subTab)
+    }
+
     LaunchedEffect(actionState) {
         when (actionState) {
             is UiState.Success -> {
@@ -174,6 +184,7 @@ fun FarmManagementScreen(
                             }
                             FarmSubTab.CYCLES -> {
                                 editingCycle = null
+                                viewModel.clearFormError()
                                 showCycleDialog = true
                             }
                             FarmSubTab.COMPARE -> Unit
@@ -196,13 +207,26 @@ fun FarmManagementScreen(
                 title = "Lokasi, Kolam & Siklus",
                 subtitle = "Kelola unit budidaya & bandingkan performa antarsiklus",
                 icon = Icons.Rounded.Water,
-                accentColor = NilaBluePrimary,
-                trailing = {
-                    IconButton(onClick = { viewModel.refreshAll() }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Muat ulang", tint = NilaBluePrimary)
-                    }
-                }
+                accentColor = NilaBluePrimary
             )
+
+            if (viewModel.isRefreshing) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = NilaGreenSecondary,
+                    trackColor = NilaBlueContainer.copy(alpha = 0.45f)
+                )
+            }
+
+            if (syncStatus != null) {
+                SyncStatusBanner(
+                    syncStatus = syncStatus,
+                    onSyncNow = onSyncNow,
+                    onResolveConflicts = onResolveConflicts
+                )
+            }
 
             Row(
                 modifier = Modifier
@@ -265,12 +289,14 @@ fun FarmManagementScreen(
                 FarmSubTab.CYCLES -> CyclesTab(
                     state = viewModel.cyclesState,
                     selectedStatus = viewModel.filterCycleStatus,
+                    isBusy = actionState is UiState.Loading,
                     onSelectStatus = viewModel::onCycleStatusFilter,
                     onRetry = { viewModel.loadCycles() },
                     onDetail = { detailCycleId = it.id },
                     onToggleStatus = { viewModel.toggleCycleStatus(it) },
                     onEdit = {
                         editingCycle = it
+                        viewModel.clearFormError()
                         showCycleDialog = true
                     },
                     onDelete = { deletingCycle = it }
@@ -280,6 +306,7 @@ fun FarmManagementScreen(
                     cycles = viewModel.cycles,
                     selectedIds = viewModel.selectedCompareIds,
                     state = viewModel.comparisonState,
+                    isUpdating = viewModel.isComparisonRefreshing,
                     onToggleCycle = viewModel::toggleCompareCycle,
                     onRetry = { viewModel.loadComparisons() }
                 )
@@ -312,7 +339,12 @@ fun FarmManagementScreen(
             initial = editingCycle,
             ponds = viewModel.ponds,
             isSubmitting = actionState is UiState.Loading,
-            onDismiss = { showCycleDialog = false },
+            formError = viewModel.formErrorMessage,
+            onClearFormError = { viewModel.clearFormError() },
+            onDismiss = {
+                viewModel.clearFormError()
+                showCycleDialog = false
+            },
             onSubmit = { viewModel.saveCycle(editingCycle?.id, it) }
         )
     }
@@ -571,6 +603,7 @@ private fun PondsTab(
 private fun CyclesTab(
     state: UiState<List<CycleDto>>,
     selectedStatus: String?,
+    isBusy: Boolean,
     onSelectStatus: (String?) -> Unit,
     onRetry: () -> Unit,
     onDetail: (CycleDto) -> Unit,
@@ -642,7 +675,7 @@ private fun CyclesTab(
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
-                                    text = "Mulai: ${cycle.startDate} • Benih: ${cycle.initialStockCount} ekor • Kondisi: ${cycle.pondCondition}",
+                                    text = "Mulai: ${cycle.startDate} • Benih: ${cycle.initialStockCount} ekor • Kondisi: ${cycle.pondCondition.orEmpty().ifBlank { "Baik" }}",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                                 Text(
@@ -653,14 +686,15 @@ private fun CyclesTab(
                                 )
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                     if (cycle.status == "aktif" || cycle.status == "persiapan") {
-                                        TextButton(onClick = { onToggleStatus(cycle) }) {
+                                        TextButton(enabled = !isBusy, onClick = { onToggleStatus(cycle) }) {
                                             Text("Tandai Ditutup")
                                         }
                                     }
                                     if (cycle.status != "dipanen" && cycle.status != "ditutup") {
-                                        TextButton(onClick = { onEdit(cycle) }) { Text("Edit") }
+                                        TextButton(enabled = !isBusy, onClick = { onEdit(cycle) }) { Text("Edit") }
                                     }
                                     TextButton(
+                                        enabled = !isBusy,
                                         onClick = { onDelete(cycle) },
                                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                                     ) { Text("Hapus") }
@@ -680,6 +714,7 @@ private fun CompareCyclesTab(
     cycles: List<CycleDto>,
     selectedIds: Set<Long>,
     state: UiState<List<CycleComparisonDto>>,
+    isUpdating: Boolean,
     onToggleCycle: (Long) -> Unit,
     onRetry: () -> Unit
 ) {
@@ -687,7 +722,7 @@ private fun CompareCyclesTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        item(key = "compare_chip_header") {
             Text("Pilih Siklus untuk Dibandingkan", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(6.dp))
             Row(
@@ -695,68 +730,218 @@ private fun CompareCyclesTab(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 cycles.forEach { cycle ->
-                    FilterChip(
-                        selected = selectedIds.contains(cycle.id),
-                        onClick = { onToggleCycle(cycle.id) },
-                        label = { Text("${cycle.cycleCode} (${cycle.pondName ?: ""})") }
-                    )
+                    key(cycle.id) {
+                        FilterChip(
+                            selected = selectedIds.contains(cycle.id),
+                            onClick = { onToggleCycle(cycle.id) },
+                            label = { Text("${cycle.cycleCode} (${cycle.pondName ?: ""})") }
+                        )
+                    }
                 }
+            }
+            if (isUpdating && state is UiState.Success) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                )
             }
         }
 
         when (state) {
-            is UiState.Loading -> item { LoadingCenter("Membandingkan antarsiklus...") }
-            is UiState.Error -> item { ErrorStateCard(state.message, onRetry) }
+            is UiState.Loading -> item(key = "compare_loading") { LoadingCenter("Membandingkan antarsiklus...") }
+            is UiState.Error -> item(key = "compare_error") { ErrorStateCard(state.message, onRetry) }
             is UiState.Success -> {
                 val list = state.data
-                item {
-                    NilaBarChartCard(
-                        title = "Perbandingan Biaya vs Pendapatan",
-                        subtitle = "Nominal biaya produksi dan pendapatan per siklus",
-                        items = list.flatMap {
-                            listOf(
-                                BarDatum("${it.cycleCode} (Biaya)", it.totalCost, formatRupiah(it.totalCost), NilaBluePrimary),
-                                BarDatum("${it.cycleCode} (Omzet)", it.totalRevenue, formatRupiah(it.totalRevenue), NilaGreenSecondary)
-                            )
-                        }
-                    )
-                }
-                item {
-                    NilaBarChartCard(
-                        title = "Perbandingan Panen & Pakan",
-                        subtitle = "Total panen (kg) per siklus",
-                        items = list.map {
-                            BarDatum(
-                                label = "${it.cycleCode} • Pakan ${formatNumber(it.totalFeedKg)} kg",
-                                value = it.totalHarvestKg,
-                                formattedValue = "${formatNumber(it.totalHarvestKg)} kg",
-                                color = NilaTealTertiary
-                            )
-                        }
-                    )
-                }
-                items(list, key = { it.cycleId }) { c ->
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("${c.cycleCode} — ${c.pondName}", fontWeight = FontWeight.Bold)
-                            Text("Biaya Produksi: ${formatRupiah(c.totalCost)}", style = MaterialTheme.typography.bodySmall)
-                            Text("Penggunaan Pakan: ${formatNumber(c.totalFeedKg)} kg • FCR: ${c.fcr?.let { formatNumber(it, 2) } ?: "Belum tersedia"}", style = MaterialTheme.typography.bodySmall)
-                            Text("Hasil Panen: ${formatNumber(c.totalHarvestKg)} kg • HPP: ${c.hppPerKg?.let { formatRupiah(it) } ?: "-"}/kg", style = MaterialTheme.typography.bodySmall)
+                if (list.isEmpty()) {
+                    item(key = "compare_empty") {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
                             Text(
-                                text = "Pendapatan: ${formatRupiah(c.totalRevenue)} • Laba: ${formatRupiah(c.estimatedProfit)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (c.estimatedProfit >= 0) NilaGreenSecondary else MaterialTheme.colorScheme.error
+                                text = "Belum ada data siklus untuk dibandingkan.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
                             )
+                        }
+                    }
+                } else {
+                    item(key = "compare_cost_revenue_chart") {
+                        val costRevenueItems = remember(list) {
+                            list.flatMap {
+                                listOf(
+                                    BarDatum("${it.cycleCode} (Biaya)", it.totalCost, formatRupiah(it.totalCost), NilaBluePrimary),
+                                    BarDatum("${it.cycleCode} (Omzet)", it.totalRevenue, formatRupiah(it.totalRevenue), NilaGreenSecondary)
+                                )
+                            }
+                        }
+                        NilaBarChartCard(
+                            title = "Perbandingan Biaya vs Pendapatan",
+                            subtitle = "Nominal biaya produksi dan pendapatan per siklus",
+                            items = costRevenueItems
+                        )
+                    }
+                    item(key = "compare_harvest_feed_chart") {
+                        val harvestFeedItems = remember(list) {
+                            list.map {
+                                BarDatum(
+                                    label = "${it.cycleCode} • Pakan ${formatNumber(it.totalFeedKg)} kg",
+                                    value = it.totalHarvestKg,
+                                    formattedValue = "${formatNumber(it.totalHarvestKg)} kg",
+                                    color = NilaTealTertiary
+                                )
+                            }
+                        }
+                        NilaBarChartCard(
+                            title = "Perbandingan Panen & Pakan",
+                            subtitle = "Total panen (kg) per siklus",
+                            items = harvestFeedItems
+                        )
+                    }
+                    item(key = "compare_side_by_side_cards") {
+                        when {
+                            list.size == 1 -> {
+                                CycleCompareCard(
+                                    c = list.first(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            list.size == 2 -> {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Max),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    list.forEach { c ->
+                                        key(c.cycleId) {
+                                            CycleCompareCard(
+                                                c = c,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight()
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Geser ke samping untuk membandingkan semua siklus",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState())
+                                            .height(IntrinsicSize.Max),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        list.forEach { c ->
+                                            key(c.cycleId) {
+                                                CycleCompareCard(
+                                                    c = c,
+                                                    modifier = Modifier
+                                                        .width(176.dp)
+                                                        .fillMaxHeight()
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
             UiState.Idle -> Unit
         }
+    }
+}
+
+@Composable
+private fun CycleCompareCard(
+    c: CycleComparisonDto,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = c.cycleCode,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = c.pondName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline)
+            CompareMetricRow(label = "Biaya", value = formatRupiah(c.totalCost))
+            CompareMetricRow(label = "Pakan", value = "${formatNumber(c.totalFeedKg)} kg")
+            CompareMetricRow(label = "Panen", value = "${formatNumber(c.totalHarvestKg)} kg")
+            CompareMetricRow(label = "HPP/kg", value = c.hppPerKg?.let { formatRupiah(it) } ?: "-")
+            CompareMetricRow(label = "Omzet", value = formatRupiah(c.totalRevenue))
+            HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline)
+            CompareMetricRow(
+                label = "Laba",
+                value = formatRupiah(c.estimatedProfit),
+                valueColor = if (c.estimatedProfit >= 0) NilaGreenSecondary else MaterialTheme.colorScheme.error,
+                boldValue = true
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompareMetricRow(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+    boldValue: Boolean = false
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (boldValue) FontWeight.Bold else FontWeight.SemiBold,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -773,7 +958,7 @@ private fun LocationFormDialog(
     var description by remember { mutableStateOf(initial?.description ?: "") }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
         title = { Text(if (initial == null) "Tambah Lokasi" else "Edit Lokasi", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -792,9 +977,15 @@ private fun LocationFormDialog(
                     }
                     onSubmit(LocationRequest(name.trim(), address.trim().ifBlank { null }, description.trim().ifBlank { null }))
                 }
-            ) { Text("Simpan") }
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(if (isSubmitting) "Menyimpan..." else "Simpan")
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
+        dismissButton = { TextButton(enabled = !isSubmitting, onClick = onDismiss) { Text("Batal") } }
     )
 }
 
@@ -816,7 +1007,7 @@ private fun PondFormDialog(
     var status by remember { mutableStateOf(initial?.status ?: "kosong") }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
         title = { Text(if (initial == null) "Tambah Kolam" else "Edit Kolam", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -879,9 +1070,15 @@ private fun PondFormDialog(
                     }
                     onSubmit(PondRequest(selectedLocationId, code.trim(), name.trim(), pondType, area, cap, status))
                 }
-            ) { Text("Simpan") }
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(if (isSubmitting) "Menyimpan..." else "Simpan")
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
+        dismissButton = { TextButton(enabled = !isSubmitting, onClick = onDismiss) { Text("Batal") } }
     )
 }
 
@@ -890,6 +1087,8 @@ private fun CycleFormDialog(
     initial: CycleDto?,
     ponds: List<PondDto>,
     isSubmitting: Boolean,
+    formError: String? = null,
+    onClearFormError: () -> Unit = {},
     onDismiss: () -> Unit,
     onSubmit: (CycleRequest) -> Unit
 ) {
@@ -901,40 +1100,63 @@ private fun CycleFormDialog(
     var startDate by remember { mutableStateOf(initial?.startDate ?: todayDateString()) }
     var stockText by remember { mutableStateOf(initial?.initialStockCount?.toString() ?: "") }
     var weightText by remember { mutableStateOf(initial?.initialSeedWeightKg?.toString() ?: "0") }
-    var pondCondition by remember { mutableStateOf(initial?.pondCondition ?: "Baik, Air Siap Tebar") }
+    var pondCondition by remember { mutableStateOf(initial?.pondCondition.orEmpty().ifBlank { "Baik, Air Siap Tebar" }) }
     var targetAgeMonthsText by remember { mutableStateOf((initial?.targetHarvestAgeMonths ?: 4).toString()) }
     var status by remember { mutableStateOf(initial?.status ?: "aktif") }
 
+    LaunchedEffect(ponds) {
+        if (selectedPondId <= 0L && ponds.isNotEmpty()) {
+            selectedPondId = ponds.first().id
+        }
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
         title = { Text(if (initial == null) "Buat Siklus Baru" else "Edit Siklus", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (!formError.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = formError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
                 if (ponds.isNotEmpty()) {
                     SimpleDropdownSelector(
                         label = "Kolam",
                         selectedText = ponds.find { it.id == selectedPondId }?.let { "${it.code} - ${it.name}" } ?: "Pilih Kolam",
                         options = ponds.map { it.id to "${it.code} - ${it.name}" },
-                        onSelect = { selectedPondId = it }
+                        onSelect = {
+                            selectedPondId = it
+                            onClearFormError()
+                        }
                     )
                 }
-                OutlinedTextField(value = cycleCode, onValueChange = { cycleCode = it }, label = { Text("Kode Siklus") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Siklus") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = fishType, onValueChange = { fishType = it }, label = { Text("Jenis Ikan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = cycleCode, onValueChange = { cycleCode = it; onClearFormError() }, label = { Text("Kode Siklus") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it; onClearFormError() }, label = { Text("Nama Siklus") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = fishType, onValueChange = { fishType = it; onClearFormError() }, label = { Text("Jenis Ikan") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = startDate,
-                        onValueChange = { startDate = it },
+                        onValueChange = { startDate = it; onClearFormError() },
                         label = { Text("Tgl Mulai") },
                         singleLine = true,
                         modifier = Modifier.weight(1.4f)
                     )
                     OutlinedTextField(
                         value = targetAgeMonthsText,
-                        onValueChange = { targetAgeMonthsText = it },
+                        onValueChange = { targetAgeMonthsText = it; onClearFormError() },
                         label = { Text("Target Panen (bln)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
@@ -944,7 +1166,7 @@ private fun CycleFormDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = stockText,
-                        onValueChange = { stockText = it },
+                        onValueChange = { stockText = it; onClearFormError() },
                         label = { Text("Benih Awal (ekor)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
@@ -952,7 +1174,7 @@ private fun CycleFormDialog(
                     )
                     OutlinedTextField(
                         value = weightText,
-                        onValueChange = { weightText = it },
+                        onValueChange = { weightText = it; onClearFormError() },
                         label = { Text("Berat Awal (kg)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
@@ -961,7 +1183,7 @@ private fun CycleFormDialog(
                 }
                 OutlinedTextField(
                     value = pondCondition,
-                    onValueChange = { pondCondition = it },
+                    onValueChange = { pondCondition = it; onClearFormError() },
                     label = { Text("Kondisi Kolam") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -969,7 +1191,7 @@ private fun CycleFormDialog(
                 if (initial?.status != "dipanen") {
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("persiapan", "aktif", "ditutup").forEach { st ->
-                            FilterChip(selected = status == st, onClick = { status = st }, label = { Text(cycleStatusLabel(st)) })
+                            FilterChip(selected = status == st, onClick = { status = st; onClearFormError() }, label = { Text(cycleStatusLabel(st)) })
                         }
                     }
                 }
@@ -984,20 +1206,32 @@ private fun CycleFormDialog(
                         Toast.makeText(context, "Tambahkan kolam terlebih dahulu sebelum membuat siklus", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
+                    val trimmedCode = cycleCode.trim()
+                    val trimmedName = name.trim()
+                    val trimmedFish = fishType.trim()
                     val stock = stockText.toIntOrNull()
                     val weight = weightText.toDoubleOrNull() ?: 0.0
                     val targetAgeMonths = targetAgeMonthsText.toIntOrNull()
                     val validDate = Regex("""^\d{4}-\d{2}-\d{2}$""").matches(startDate.trim())
-                    if (cycleCode.trim().length < 2 || name.trim().length < 2 || !validDate || stock == null || stock <= 0 || weight < 0 || targetAgeMonths == null || targetAgeMonths !in 1..36) {
-                        Toast.makeText(context, "Lengkapi kode/nama (>=2), tanggal YYYY-MM-DD, benih (>0), dan target (1-36 bln)", Toast.LENGTH_SHORT).show()
+                    if (trimmedCode.length !in 2..50 ||
+                        trimmedName.length !in 2..120 ||
+                        trimmedFish.length > 80 ||
+                        !validDate ||
+                        stock == null ||
+                        stock <= 0 ||
+                        weight < 0 ||
+                        targetAgeMonths == null ||
+                        targetAgeMonths !in 1..36
+                    ) {
+                        Toast.makeText(context, "Lengkapi kode (2-50), nama (2-120), tanggal YYYY-MM-DD, benih (>0), dan target (1-36 bln)", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
                     onSubmit(
                         CycleRequest(
                             pondId = selectedPondId,
-                            cycleCode = cycleCode.trim(),
-                            name = name.trim(),
-                            fishType = fishType.trim().ifBlank { null },
+                            cycleCode = trimmedCode,
+                            name = trimmedName,
+                            fishType = trimmedFish.ifBlank { null },
                             startDate = startDate.trim(),
                             initialStockCount = stock,
                             initialSeedWeightKg = weight,
@@ -1007,9 +1241,15 @@ private fun CycleFormDialog(
                         )
                     )
                 }
-            ) { Text("Simpan") }
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(if (isSubmitting) "Menyimpan..." else "Simpan")
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
+        dismissButton = { TextButton(enabled = !isSubmitting, onClick = onDismiss) { Text("Batal") } }
     )
 }
 
@@ -1104,7 +1344,7 @@ private fun CycleDetailScreen(
             "Jenis Kolam" to (pond?.let { pondTypeLabel(it.pondType) } ?: "-"),
             "Jumlah Benih" to "${formatInt(cycle.initialStockCount)} Ekor",
             "Kolam & Lokasi" to "${cycle.pondName ?: "-"} • ${cycle.locationName ?: "-"}",
-            "Kondisi & Status" to "${cycle.pondCondition} • ${cycleStatusLabel(cycle.status)}"
+            "Kondisi & Status" to "${cycle.pondCondition.orEmpty().ifBlank { "Baik" }} • ${cycleStatusLabel(cycle.status)}"
         ),
         actionLabel = "Kembali ke Daftar Siklus",
         onBack = onBack,

@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SetMeal
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.example.fishid.data.model.*
 import com.example.fishid.ui.components.*
 import com.example.fishid.ui.state.UiState
+import com.example.fishid.ui.theme.NilaBlueContainer
 import com.example.fishid.ui.theme.NilaBluePrimary
 import com.example.fishid.ui.theme.NilaGreenSecondary
 
@@ -109,12 +109,7 @@ fun OperationsScreen(
                     title = "Aktivitas Pakan & Panen",
                     subtitle = "Pencatatan pemberian pakan harian dan hasil panen total",
                     icon = Icons.Rounded.SetMeal,
-                    accentColor = NilaGreenSecondary,
-                    trailing = {
-                        IconButton(onClick = { viewModel.refreshAll() }) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Muat ulang", tint = NilaBluePrimary)
-                        }
-                    }
+                    accentColor = NilaGreenSecondary
                 )
             }
 
@@ -147,6 +142,16 @@ fun OperationsScreen(
                 showDateRange = true
             )
 
+            if (viewModel.isRefreshing) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = NilaGreenSecondary,
+                    trackColor = NilaBlueContainer.copy(alpha = 0.45f)
+                )
+            }
+
             when (subTab) {
                 OpsSubTab.FEEDING -> FeedingsList(
                     state = viewModel.feedingsState,
@@ -174,7 +179,7 @@ fun OperationsScreen(
             confirmButton = {
                 Button(
                     enabled = actionState !is UiState.Loading,
-                    onClick = { viewModel.deleteFeeding(target.id) },
+                    onClick = { viewModel.deleteFeeding(target.id, target.clientUuid) },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) { Text("Hapus") }
             },
@@ -395,7 +400,7 @@ private fun FeedingFormDialog(
     var notes by remember { mutableStateOf(initial?.notes ?: "") }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
         title = { Text(if (initial == null) "Catat Pemberian Pakan" else "Edit Catatan Pakan", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -440,10 +445,27 @@ private fun FeedingFormDialog(
                     return@Button
                 }
                 val feedCost = costText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-                onSubmit(FeedingRequest(cycleId, date.trim(), time.trim(), feedType.trim(), kg, feedCost, notes.trim().ifBlank { null }))
-            }) { Text("Simpan") }
+                onSubmit(
+                    FeedingRequest(
+                        cycleId = cycleId,
+                        feedDate = date.trim(),
+                        feedTime = time.trim(),
+                        feedType = feedType.trim(),
+                        feedKg = kg,
+                        feedCost = feedCost,
+                        notes = notes.trim().ifBlank { null },
+                        clientUuid = if (initial != null && initial.id < 0) initial.clientUuid else null
+                    )
+                )
+            }) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(if (isSubmitting) "Menyimpan..." else "Simpan")
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
+        dismissButton = { TextButton(enabled = !isSubmitting, onClick = onDismiss) { Text("Batal") } }
     )
 }
 
@@ -466,7 +488,7 @@ private fun HarvestFormDialog(
     val autoValue = (weightText.toDoubleOrNull() ?: 0.0) * (priceText.toDoubleOrNull() ?: 0.0)
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
         title = { Text(if (initial == null) "Catat Hasil Panen" else "Edit Hasil Panen", fontWeight = FontWeight.Bold) },
         text = {
             Column(
@@ -522,8 +544,14 @@ private fun HarvestFormDialog(
                     return@Button
                 }
                 onSubmit(HarvestRequest(cycleId, date.trim(), fish, w, p, buyerName.trim().ifBlank { null }, notes.trim().ifBlank { null }))
-            }) { Text("Simpan") }
+            }) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(if (isSubmitting) "Menyimpan..." else "Simpan")
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
+        dismissButton = { TextButton(enabled = !isSubmitting, onClick = onDismiss) { Text("Batal") } }
     )
 }

@@ -221,5 +221,122 @@ class DataBudidayaTest extends TestCase
         $this->withHeaders($headersA)->patchJson("/api/siklus-budidaya/{$siklusB['id_siklus']}/status", [
             'status' => 'ditutup',
         ])->assertStatus(404);
+
+        // Pengguna A tidak boleh membuat siklus pada kolam milik Pengguna B
+        $this->withHeaders($headersA)->postJson('/api/siklus-budidaya', [
+            'id_kolam' => $kolamB['id_kolam'],
+            'kode_siklus' => 'HACK-SIKLUS',
+            'nama_siklus' => 'Siklus Ilegal',
+            'tanggal_mulai' => '2027-01-12',
+            'jumlah_tebar_awal' => 500,
+            'target_umur_panen_bulan' => 4,
+        ])->assertStatus(422)
+            ->assertJsonStructure(['kesalahan' => ['id_kolam']]);
+    }
+
+    public function test_validasi_simpan_siklus_perawatan_duplikat_kode_dan_sinkron_dasbor(): void
+    {
+        $user = $this->daftarPengguna('siklus.validasi@fishyid.test', 'Bu Sari');
+        $headers = ['Authorization' => 'Bearer ' . $user['token']];
+
+        $idLokasi = $this->withHeaders($headers)->getJson('/api/lokasi-budidaya')->json('data.0.id_lokasi');
+        $kolamPerawatan = $this->withHeaders($headers)->postJson('/api/kolam', [
+            'id_lokasi' => $idLokasi,
+            'kode_kolam' => 'K-PRW',
+            'nama_kolam' => 'Kolam Perawatan',
+            'jenis_kolam' => 'terpal',
+            'luas_m2' => 12,
+            'status' => 'perawatan',
+        ])->assertStatus(201)->json('data');
+
+        $kolamSiap = $this->withHeaders($headers)->postJson('/api/kolam', [
+            'id_lokasi' => $idLokasi,
+            'kode_kolam' => 'K-SIAP',
+            'nama_kolam' => 'Kolam Siap',
+            'jenis_kolam' => 'bioflok',
+            'luas_m2' => 20,
+            'status' => 'kosong',
+        ])->assertStatus(201)->json('data');
+
+        // 1. Validasi payload tidak valid ditolak HTTP 422
+        $this->withHeaders($headers)->postJson('/api/siklus-budidaya', [
+            'id_kolam' => $kolamSiap['id_kolam'],
+            'kode_siklus' => 'X',
+            'nama_siklus' => 'A',
+            'tanggal_mulai' => '20-12-2026',
+            'jumlah_tebar_awal' => 0,
+            'target_umur_panen_bulan' => 40,
+            'status' => 'dipanen',
+        ])->assertStatus(422)
+            ->assertJsonStructure([
+                'kesalahan' => [
+                    'kode_siklus',
+                    'nama_siklus',
+                    'tanggal_mulai',
+                    'jumlah_tebar_awal',
+                    'target_umur_panen_bulan',
+                    'status',
+                ],
+            ]);
+
+        // 2. Kolam berstatus perawatan ditolak HTTP 409
+        $this->withHeaders($headers)->postJson('/api/siklus-budidaya', [
+            'id_kolam' => $kolamPerawatan['id_kolam'],
+            'kode_siklus' => 'SIK-PRW-01',
+            'nama_siklus' => 'Siklus Perawatan',
+            'tanggal_mulai' => '2026-12-20',
+            'jumlah_tebar_awal' => 500,
+            'target_umur_panen_bulan' => 4,
+            'status' => 'aktif',
+        ])->assertStatus(409);
+
+        // 3. Simpan siklus ditutup lalu kirim ulang kode_siklus sama -> ditolak HTTP 422 agar tidak ganda
+        $this->withHeaders($headers)->postJson('/api/siklus-budidaya', [
+            'id_kolam' => $kolamSiap['id_kolam'],
+            'kode_siklus' => 'SIK-HIST-01',
+            'nama_siklus' => 'Siklus Riwayat 1',
+            'tanggal_mulai' => '2026-08-01',
+            'tanggal_selesai' => '2026-11-30',
+            'jumlah_tebar_awal' => 1000,
+            'target_umur_panen_bulan' => 4,
+            'status' => 'ditutup',
+        ])->assertStatus(201);
+
+        $this->withHeaders($headers)->postJson('/api/siklus-budidaya', [
+            'id_kolam' => $kolamSiap['id_kolam'],
+            'kode_siklus' => 'sik-hist-01',
+            'nama_siklus' => 'Siklus Riwayat Duplikat',
+            'tanggal_mulai' => '2026-08-01',
+            'tanggal_selesai' => '2026-11-30',
+            'jumlah_tebar_awal' => 1000,
+            'target_umur_panen_bulan' => 4,
+            'status' => 'ditutup',
+        ])->assertStatus(422)
+            ->assertJsonStructure(['kesalahan' => ['kode_siklus']]);
+
+        // 4. Simpan siklus aktif baru -> langsung tersimpan ke MySQL dan terbaca di ringkasan Dasbor
+        $aktif = $this->withHeaders($headers)->postJson('/api/siklus-budidaya', [
+            'id_kolam' => $kolamSiap['id_kolam'],
+            'kode_siklus' => 'SIK-AKTIF-01',
+            'nama_siklus' => 'Siklus Aktif Utama',
+            'jenis_ikan' => 'Ikan Nila Merah',
+            'tanggal_mulai' => '2026-12-20',
+            'jumlah_tebar_awal' => 2500,
+            'berat_benih_awal_kg' => 12.5,
+            'target_umur_panen_bulan' => 5,
+            'kondisi_kolam' => 'Baik, Air Siap Tebar',
+            'status' => 'aktif',
+        ])->assertStatus(201)->json('data');
+
+        $this->assertDatabaseHas('siklus_budidaya', [
+            'id_siklus' => $aktif['id_siklus'],
+            'id_kolam' => $kolamSiap['id_kolam'],
+            'kode_siklus' => 'SIK-AKTIF-01',
+            'status' => 'aktif',
+        ]);
+
+        $this->withHeaders($headers)->getJson('/api/dasbor/ringkasan')
+            ->assertStatus(200)
+            ->assertJsonPath('data.jumlah_siklus_aktif', 1);
     }
 }

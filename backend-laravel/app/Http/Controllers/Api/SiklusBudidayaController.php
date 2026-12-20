@@ -7,6 +7,7 @@ use App\Http\Requests\Budidaya\SimpanSiklusRequest;
 use App\Http\Requests\Budidaya\UbahStatusSiklusRequest;
 use App\Http\Resources\SiklusBudidayaResource;
 use App\Models\Kolam;
+use App\Models\LokasiBudidaya;
 use App\Models\Pengguna;
 use App\Models\SiklusBudidaya;
 use App\Services\EvaluasiKinerjaService;
@@ -76,9 +77,8 @@ class SiklusBudidayaController extends Controller
     {
         /** @var Pengguna $pengguna */
         $pengguna = auth('api')->user();
-        $ringkasan = $this->langgananService->ringkasan($pengguna);
 
-        if (!$ringkasan['hak_akses']['boleh_bandingkan_siklus']) {
+        if (!$this->langgananService->bolehAksesFiturPenuh($pengguna)) {
             return ApiResponse::gagal(
                 'Analisis dan perbandingan kinerja antarsiklus memerlukan Paket Premium (masa uji coba 60 hari telah berakhir).',
                 403,
@@ -114,14 +114,18 @@ class SiklusBudidayaController extends Controller
         $data = $request->validated();
 
         $hasil = DB::transaction(function () use ($idPengguna, $data) {
+            // Kunci hanya baris kolam target berdasarkan primary key agar MySQL tidak mengunci tabel lokasi_budidaya.
             $kolam = Kolam::where('id_kolam', (int) $data['id_kolam'])
-                ->whereHas('lokasiBudidaya', function ($q) use ($idPengguna) {
-                    $q->where('id_pengguna', $idPengguna);
-                })
                 ->lockForUpdate()
                 ->first();
 
-            if (!$kolam) {
+            $lokasi = $kolam
+                ? LokasiBudidaya::where('id_lokasi', $kolam->id_lokasi)
+                    ->where('id_pengguna', $idPengguna)
+                    ->first()
+                : null;
+
+            if (!$kolam || !$lokasi) {
                 return ['error' => ApiResponse::validasiGagal([
                     'id_kolam' => ['Kolam tidak ditemukan atau bukan milik Anda'],
                 ])];
@@ -145,6 +149,16 @@ class SiklusBudidayaController extends Controller
                 )];
             }
 
+            $kodeDuplikat = SiklusBudidaya::where('id_kolam', $kolam->id_kolam)
+                ->where('kode_siklus', $data['kode_siklus'])
+                ->exists();
+
+            if ($kodeDuplikat) {
+                return ['error' => ApiResponse::validasiGagal([
+                    'kode_siklus' => ['Kode siklus sudah digunakan pada kolam ini'],
+                ])];
+            }
+
             $siklus = SiklusBudidaya::create([
                 'id_kolam' => $kolam->id_kolam,
                 'kode_siklus' => $data['kode_siklus'],
@@ -159,11 +173,13 @@ class SiklusBudidayaController extends Controller
                 'status' => $data['status'],
             ]);
 
-            if ($data['status'] === 'aktif') {
+            if ($data['status'] === 'aktif' && $kolam->status !== 'aktif') {
                 $kolam->update(['status' => 'aktif']);
             }
 
-            $siklus->load(['kolam.lokasiBudidaya']);
+            // Pasang relasi yang sudah dimuat di memori tanpa query SELECT tambahan saat transaksi terbuka.
+            $kolam->setRelation('lokasiBudidaya', $lokasi);
+            $siklus->setRelation('kolam', $kolam);
 
             return ['siklus' => $siklus];
         });
@@ -201,13 +217,17 @@ class SiklusBudidayaController extends Controller
 
         $hasil = DB::transaction(function () use ($idPengguna, $id_siklus, $data) {
             $siklus = SiklusBudidaya::where('id_siklus', $id_siklus)
-                ->whereHas('kolam.lokasiBudidaya', function ($q) use ($idPengguna) {
-                    $q->where('id_pengguna', $idPengguna);
-                })
                 ->lockForUpdate()
                 ->first();
 
-            if (!$siklus) {
+            $kolamAsal = $siklus ? Kolam::find($siklus->id_kolam) : null;
+            $lokasiAsal = $kolamAsal
+                ? LokasiBudidaya::where('id_lokasi', $kolamAsal->id_lokasi)
+                    ->where('id_pengguna', $idPengguna)
+                    ->first()
+                : null;
+
+            if (!$siklus || !$kolamAsal || !$lokasiAsal) {
                 return ['error' => ApiResponse::gagal('Siklus budidaya tidak ditemukan', 404)];
             }
 
@@ -220,14 +240,24 @@ class SiklusBudidayaController extends Controller
                 )];
             }
 
-            $kolamBaru = Kolam::where('id_kolam', (int) $data['id_kolam'])
-                ->whereHas('lokasiBudidaya', function ($q) use ($idPengguna) {
-                    $q->where('id_pengguna', $idPengguna);
-                })
-                ->lockForUpdate()
-                ->first();
+            $idKolamLama = (int) $siklus->id_kolam;
+            $idKolamBaru = (int) $data['id_kolam'];
 
-            if (!$kolamBaru) {
+            // Kunci baris kolam dalam urutan id_kolam konsisten agar bebas deadlock bila pindah kolam.
+            $kolamTerkunci = Kolam::whereIn('id_kolam', array_values(array_unique([$idKolamLama, $idKolamBaru])))
+                ->orderBy('id_kolam')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id_kolam');
+
+            $kolamBaru = $kolamTerkunci->get($idKolamBaru);
+            $lokasiBaru = $kolamBaru
+                ? LokasiBudidaya::where('id_lokasi', $kolamBaru->id_lokasi)
+                    ->where('id_pengguna', $idPengguna)
+                    ->first()
+                : null;
+
+            if (!$kolamBaru || !$lokasiBaru) {
                 return ['error' => ApiResponse::validasiGagal([
                     'id_kolam' => ['Kolam tidak ditemukan atau bukan milik Anda'],
                 ])];
@@ -254,7 +284,16 @@ class SiklusBudidayaController extends Controller
                 }
             }
 
-            $idKolamLama = $siklus->id_kolam;
+            $kodeDuplikat = SiklusBudidaya::where('id_kolam', $kolamBaru->id_kolam)
+                ->where('id_siklus', '!=', $siklus->id_siklus)
+                ->where('kode_siklus', $data['kode_siklus'])
+                ->exists();
+
+            if ($kodeDuplikat) {
+                return ['error' => ApiResponse::validasiGagal([
+                    'kode_siklus' => ['Kode siklus sudah digunakan pada kolam ini'],
+                ])];
+            }
 
             $siklus->update([
                 'id_kolam' => $kolamBaru->id_kolam,
@@ -274,14 +313,14 @@ class SiklusBudidayaController extends Controller
 
             $this->sinkronkanStatusKolam($kolamBaru);
             if ($idKolamLama !== $kolamBaru->id_kolam) {
-                $kolamLama = Kolam::where('id_kolam', $idKolamLama)->lockForUpdate()->first();
+                $kolamLama = $kolamTerkunci->get($idKolamLama);
                 if ($kolamLama) {
                     $this->sinkronkanStatusKolam($kolamLama);
                 }
             }
 
-            $siklus->refresh();
-            $siklus->load(['kolam.lokasiBudidaya']);
+            $kolamBaru->setRelation('lokasiBudidaya', $lokasiBaru);
+            $siklus->setRelation('kolam', $kolamBaru);
 
             return ['siklus' => $siklus];
         });
@@ -303,13 +342,17 @@ class SiklusBudidayaController extends Controller
 
         $hasil = DB::transaction(function () use ($idPengguna, $id_siklus, $data) {
             $siklus = SiklusBudidaya::where('id_siklus', $id_siklus)
-                ->whereHas('kolam.lokasiBudidaya', function ($q) use ($idPengguna) {
-                    $q->where('id_pengguna', $idPengguna);
-                })
                 ->lockForUpdate()
                 ->first();
 
-            if (!$siklus) {
+            $kolam = $siklus ? Kolam::where('id_kolam', $siklus->id_kolam)->lockForUpdate()->first() : null;
+            $lokasi = $kolam
+                ? LokasiBudidaya::where('id_lokasi', $kolam->id_lokasi)
+                    ->where('id_pengguna', $idPengguna)
+                    ->first()
+                : null;
+
+            if (!$siklus || !$kolam || !$lokasi) {
                 return ['error' => ApiResponse::gagal('Siklus budidaya tidak ditemukan', 404)];
             }
 
@@ -322,10 +365,8 @@ class SiklusBudidayaController extends Controller
                 )];
             }
 
-            $kolam = Kolam::where('id_kolam', $siklus->id_kolam)->lockForUpdate()->first();
-
             if (in_array($data['status'], ['persiapan', 'aktif'], true)) {
-                if ($kolam && $kolam->status === 'perawatan') {
+                if ($kolam->status === 'perawatan') {
                     return ['error' => ApiResponse::gagal('Kolam sedang dalam perawatan', 409)];
                 }
 
@@ -351,12 +392,10 @@ class SiklusBudidayaController extends Controller
                 'tanggal_selesai' => $tanggalSelesai,
             ]);
 
-            if ($kolam) {
-                $this->sinkronkanStatusKolam($kolam);
-            }
+            $this->sinkronkanStatusKolam($kolam);
 
-            $siklus->refresh();
-            $siklus->load(['kolam.lokasiBudidaya']);
+            $kolam->setRelation('lokasiBudidaya', $lokasi);
+            $siklus->setRelation('kolam', $kolam);
 
             return ['siklus' => $siklus];
         });
@@ -377,13 +416,17 @@ class SiklusBudidayaController extends Controller
 
         $hasil = DB::transaction(function () use ($idPengguna, $id_siklus) {
             $siklus = SiklusBudidaya::where('id_siklus', $id_siklus)
-                ->whereHas('kolam.lokasiBudidaya', function ($q) use ($idPengguna) {
-                    $q->where('id_pengguna', $idPengguna);
-                })
                 ->lockForUpdate()
                 ->first();
 
-            if (!$siklus) {
+            $kolam = $siklus ? Kolam::where('id_kolam', $siklus->id_kolam)->lockForUpdate()->first() : null;
+            $lokasiMilikPengguna = $kolam
+                ? LokasiBudidaya::where('id_lokasi', $kolam->id_lokasi)
+                    ->where('id_pengguna', $idPengguna)
+                    ->exists()
+                : false;
+
+            if (!$siklus || !$kolam || !$lokasiMilikPengguna) {
                 return ApiResponse::gagal('Siklus budidaya tidak ditemukan', 404);
             }
 
@@ -398,12 +441,8 @@ class SiklusBudidayaController extends Controller
                 );
             }
 
-            $kolam = Kolam::where('id_kolam', $siklus->id_kolam)->lockForUpdate()->first();
             $siklus->delete();
-
-            if ($kolam) {
-                $this->sinkronkanStatusKolam($kolam);
-            }
+            $this->sinkronkanStatusKolam($kolam);
 
             return ApiResponse::berhasil('Siklus budidaya berhasil dihapus', null);
         });
@@ -421,8 +460,11 @@ class SiklusBudidayaController extends Controller
             ->where('status', 'aktif')
             ->exists();
 
-        $kolam->update([
-            'status' => $adaSiklusAktif ? 'aktif' : 'kosong',
-        ]);
+        $statusBaru = $adaSiklusAktif ? 'aktif' : 'kosong';
+        if ($kolam->status !== $statusBaru) {
+            $kolam->update([
+                'status' => $statusBaru,
+            ]);
+        }
     }
 }

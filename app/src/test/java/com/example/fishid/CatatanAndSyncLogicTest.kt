@@ -27,7 +27,6 @@ class CatatanAndSyncLogicTest {
               "total_pendapatan": 500000,
               "keuntungan": 400000,
               "hpp_per_kg": 5000,
-              "estimasi_fcr": 0.25,
               "jumlah_kategori_biaya": 1,
               "langganan": {
                 "paket": "gratis",

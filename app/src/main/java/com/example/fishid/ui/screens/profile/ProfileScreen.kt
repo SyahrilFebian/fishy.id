@@ -29,9 +29,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.fishid.data.model.SubscriptionSummaryDto
+import com.example.fishid.data.sync.SyncStatusUi
 import com.example.fishid.ui.components.NilaCard
 import com.example.fishid.ui.components.ProfileAvatar
 import com.example.fishid.ui.components.StatusBadge
+import com.example.fishid.ui.components.SyncStatusBanner
 import com.example.fishid.ui.components.formatIsoDateToIndonesian
 import com.example.fishid.ui.components.formatUserRoleLabel
 import com.example.fishid.ui.state.UiState
@@ -41,6 +43,9 @@ import com.example.fishid.ui.theme.*
 fun ProfileScreen(
     viewModel: ProfileViewModel,
     subscription: SubscriptionSummaryDto?,
+    syncStatus: SyncStatusUi? = null,
+    onSyncNow: () -> Unit = {},
+    onResolveConflicts: () -> Unit = {},
     onBack: () -> Unit,
     onEditProfile: () -> Unit,
     onOpenSubscription: () -> Unit,
@@ -54,6 +59,10 @@ fun ProfileScreen(
 
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var showLogoutConfirmDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(viewModel) {
+        viewModel.refreshIfStale()
+    }
 
     LaunchedEffect(passwordState) {
         when (passwordState) {
@@ -99,19 +108,26 @@ fun ProfileScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    IconButton(
-                        enabled = !viewModel.isLoadingProfile,
-                        onClick = { viewModel.loadProfile() }
-                    ) {
-                        if (viewModel.isLoadingProfile) {
-                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                        } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Muat ulang profil", tint = NilaBluePrimary)
-                        }
-                    }
+                }
+                if (viewModel.isLoadingProfile) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                        color = NilaGreenSecondary,
+                        trackColor = NilaBlueContainer.copy(alpha = 0.45f)
+                    )
                 }
                 HorizontalDivider(color = NilaOutline)
             }
+        }
+
+        if (syncStatus != null) {
+            SyncStatusBanner(
+                syncStatus = syncStatus,
+                onSyncNow = onSyncNow,
+                onResolveConflicts = onResolveConflicts
+            )
         }
 
         Column(
@@ -121,7 +137,7 @@ fun ProfileScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (!viewModel.profileError.isNullOrBlank()) {
+            if (!viewModel.profileError.isNullOrBlank() && syncStatus?.isOnline != false) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = Color(0xFFFEF3C7),
@@ -325,7 +341,7 @@ fun ProfileScreen(
             ) {
                 Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Keluar (Logout)", fontWeight = FontWeight.Bold)
+                Text("Keluar", fontWeight = FontWeight.Bold)
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -335,6 +351,7 @@ fun ProfileScreen(
     if (showChangePasswordDialog) {
         ChangePasswordDialog(
             state = passwordState,
+            onClearError = { if (passwordState is UiState.Error) viewModel.clearPasswordState() },
             onDismiss = {
                 if (passwordState !is UiState.Loading) {
                     showChangePasswordDialog = false
@@ -445,6 +462,7 @@ private fun ProfileActionRow(
 @Composable
 private fun ChangePasswordDialog(
     state: UiState<String>,
+    onClearError: () -> Unit,
     onDismiss: () -> Unit,
     onSubmit: (String, String, String) -> Unit
 ) {
@@ -471,7 +489,11 @@ private fun ChangePasswordDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = oldPassword,
-                    onValueChange = { oldPassword = it },
+                    onValueChange = {
+                        oldPassword = it
+                        onClearError()
+                    },
+                    enabled = !isSubmitting,
                     label = { Text("Password Lama") },
                     singleLine = true,
                     visualTransformation = if (oldVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -488,7 +510,11 @@ private fun ChangePasswordDialog(
                 )
                 OutlinedTextField(
                     value = newPassword,
-                    onValueChange = { newPassword = it },
+                    onValueChange = {
+                        newPassword = it
+                        onClearError()
+                    },
+                    enabled = !isSubmitting,
                     label = { Text("Password Baru (min. 6 karakter)") },
                     singleLine = true,
                     visualTransformation = if (newVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -505,7 +531,11 @@ private fun ChangePasswordDialog(
                 )
                 OutlinedTextField(
                     value = confirmPassword,
-                    onValueChange = { confirmPassword = it },
+                    onValueChange = {
+                        confirmPassword = it
+                        onClearError()
+                    },
+                    enabled = !isSubmitting,
                     label = { Text("Konfirmasi Password Baru") },
                     singleLine = true,
                     visualTransformation = if (confirmVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -521,11 +551,18 @@ private fun ChangePasswordDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (state is UiState.Error) {
-                    Text(
-                        text = state.message,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = state.message,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
                 }
             }
         },

@@ -383,7 +383,7 @@ private fun EditProfileDialog(
     var phone by remember { mutableStateOf(initialPhone) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
         title = { Text("Ubah Profil Pembudidaya", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -408,11 +408,15 @@ private fun EditProfileDialog(
                 enabled = !isSubmitting && name.trim().length >= 2,
                 onClick = { onSave(name.trim(), phone.trim()) }
             ) {
-                Text("Simpan")
+                if (isSubmitting) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(if (isSubmitting) "Menyimpan..." else "Simpan")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
+            TextButton(enabled = !isSubmitting, onClick = onDismiss) { Text("Batal") }
         }
     )
 }

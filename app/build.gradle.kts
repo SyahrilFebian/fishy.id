@@ -35,7 +35,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val emulatorUrl = readEnvConfig("fishyid.emulatorUrl", "http://10.0.2.2:8000/api/")
         val usbUrl = readEnvConfig("fishyid.usbUrl", "http://127.0.0.1:8000/api/")
-        val lanUrl = readEnvConfig("fishyid.lanUrl", "")
+        val lanUrl = readEnvConfig(key = "fishyid.lanUrl", defaultValue = "http://10.67.153.122:8000/api/")
         val onlineUrl = readEnvConfig("fishyid.onlineUrl", "")
 
         buildConfigField("String", "API_BASE_URL", "\"$emulatorUrl\"")
@@ -78,6 +78,7 @@ dependencies {
     implementation(libs.retrofit)
     implementation(libs.retrofit.converter.gson)
     implementation(libs.okhttp.logging)
+    implementation(libs.androidx.work.runtime.ktx)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

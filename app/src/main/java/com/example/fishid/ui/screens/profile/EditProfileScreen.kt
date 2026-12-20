@@ -205,7 +205,10 @@ fun EditProfileScreen(
                 ) {
                     OutlinedTextField(
                         value = name,
-                        onValueChange = { name = it },
+                        onValueChange = {
+                            name = it
+                            if (saveState is UiState.Error) viewModel.clearSaveState()
+                        },
                         label = { Text("Nama Lengkap") },
                         leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
                         singleLine = true,
@@ -214,7 +217,10 @@ fun EditProfileScreen(
 
                     OutlinedTextField(
                         value = phone,
-                        onValueChange = { phone = it },
+                        onValueChange = {
+                            phone = it
+                            if (saveState is UiState.Error) viewModel.clearSaveState()
+                        },
                         label = { Text("Nomor Telepon / WhatsApp") },
                         placeholder = { Text("Contoh: 081234567890") },
                         leadingIcon = { Icon(Icons.Rounded.Phone, contentDescription = null) },
@@ -225,7 +231,10 @@ fun EditProfileScreen(
 
                     OutlinedTextField(
                         value = address,
-                        onValueChange = { address = it },
+                        onValueChange = {
+                            address = it
+                            if (saveState is UiState.Error) viewModel.clearSaveState()
+                        },
                         label = { Text("Alamat / Lokasi") },
                         placeholder = { Text("Contoh: Sleman, Yogyakarta") },
                         leadingIcon = { Icon(Icons.Rounded.LocationOn, contentDescription = null) },

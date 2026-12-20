@@ -9,12 +9,30 @@ import kotlin.math.abs
 
 private val indonesianLocale = Locale.forLanguageTag("id-ID")
 
-fun formatRupiah(amount: Double): String {
-    val formatter = NumberFormat.getCurrencyInstance(indonesianLocale).apply {
+private val currencyFormatterLocal = ThreadLocal.withInitial {
+    NumberFormat.getCurrencyInstance(indonesianLocale).apply {
         maximumFractionDigits = 0
     }
-    return formatter.format(amount)
 }
+
+private val integerFormatterLocal = ThreadLocal.withInitial {
+    NumberFormat.getIntegerInstance(indonesianLocale)
+}
+
+private val isoDateFormatLocal = ThreadLocal.withInitial {
+    SimpleDateFormat("yyyy-MM-dd", Locale.US)
+}
+
+private val timeFormatLocal = ThreadLocal.withInitial {
+    SimpleDateFormat("HH:mm:ss", Locale.US)
+}
+
+private val indonesianDateFormatLocal = ThreadLocal.withInitial {
+    SimpleDateFormat("dd MMMM yyyy", indonesianLocale)
+}
+
+fun formatRupiah(amount: Double): String =
+    currencyFormatterLocal.get()!!.format(amount)
 
 fun formatRupiahCompact(amount: Double): String {
     val absVal = abs(amount)
@@ -27,22 +45,21 @@ fun formatRupiahCompact(amount: Double): String {
 }
 
 fun formatInt(value: Int): String =
-    NumberFormat.getIntegerInstance(indonesianLocale).format(value)
+    integerFormatterLocal.get()!!.format(value)
 
 fun formatNumber(value: Double, decimals: Int = 1): String =
     String.format(indonesianLocale, "%.${decimals}f", value)
 
 fun todayDateString(): String =
-    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    isoDateFormatLocal.get()!!.format(Date())
 
 fun currentTimeString(): String =
-    SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+    timeFormatLocal.get()!!.format(Date())
 
 fun daysSinceDate(dateStr: String?): Long? {
     if (dateStr.isNullOrBlank()) return null
     return runCatching {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val parsed = sdf.parse(dateStr.take(10)) ?: return null
+        val parsed = isoDateFormatLocal.get()!!.parse(dateStr.take(10)) ?: return null
         val diffMs = Date().time - parsed.time
         TimeUnit.MILLISECONDS.toDays(diffMs).coerceAtLeast(1)
     }.getOrNull()
@@ -51,10 +68,8 @@ fun daysSinceDate(dateStr: String?): Long? {
 fun formatIndonesianDate(dateStr: String?): String {
     if (dateStr.isNullOrBlank()) return "-"
     return runCatching {
-        val input = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val parsed = input.parse(dateStr.take(10)) ?: return dateStr
-        val output = SimpleDateFormat("dd MMMM yyyy", indonesianLocale)
-        output.format(parsed)
+        val parsed = isoDateFormatLocal.get()!!.parse(dateStr.take(10)) ?: return dateStr
+        indonesianDateFormatLocal.get()!!.format(parsed)
     }.getOrElse { dateStr }
 }
 

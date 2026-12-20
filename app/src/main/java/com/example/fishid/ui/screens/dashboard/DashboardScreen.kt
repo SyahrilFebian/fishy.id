@@ -26,9 +26,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.fishid.R
 import com.example.fishid.data.local.OfflineQueueEntry
 import com.example.fishid.data.model.CycleComparisonDto
@@ -79,20 +76,16 @@ fun DashboardScreen(
     onLogout: () -> Unit
 ) {
     val state = viewModel.summaryState
+    val isRefreshing = viewModel.isRefreshing
+    val isShowingCachedData = viewModel.isShowingCachedData
+    val backgroundError = viewModel.backgroundErrorMessage
     var showScopeSheet by remember { mutableStateOf(false) }
     var showServerDialog by remember { mutableStateOf(false) }
     var showConflictDialog by remember { mutableStateOf(false) }
     var activeServerUrl by remember(currentBaseUrl) { mutableStateOf(currentBaseUrl) }
 
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, state) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshAll()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    LaunchedEffect(viewModel) {
+        viewModel.refreshIfStale()
     }
 
     Column(
@@ -111,10 +104,19 @@ fun DashboardScreen(
             onOpenChatbot = onOpenChatbot,
             onOpenProfile = onOpenProfile,
             onOpenSubscription = onOpenSubscription,
-            onRefresh = { viewModel.refreshAll() },
             onOpenServerSettings = { showServerDialog = true },
             onLogout = onLogout
         )
+
+        if (isRefreshing && state is UiState.Success) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+                color = NilaGreenSecondary,
+                trackColor = NilaBlueContainer.copy(alpha = 0.45f)
+            )
+        }
 
         SyncStatusBanner(
             syncStatus = syncStatus,
@@ -122,13 +124,44 @@ fun DashboardScreen(
             onResolveConflicts = { showConflictDialog = true }
         )
 
+        if (state is UiState.Success && isShowingCachedData && syncStatus.isOnline && !isRefreshing && !backgroundError.isNullOrBlank()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = Color(0xFFFEF3C7)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Menampilkan data cache • $backgroundError",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF92400E),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = { viewModel.loadSummary() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text("Muat Ulang", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         when (state) {
             is UiState.Loading -> LoadingCenter("Menghitung indikator produksi & grafik...")
             is UiState.Error -> ErrorStateCard(
                 message = state.message,
                 currentServerUrl = activeServerUrl,
                 onOpenServerSettings = { showServerDialog = true },
-                onRetry = { viewModel.refreshAll() }
+                onRetry = { viewModel.loadSummary() }
             )
             is UiState.Success -> DashboardContent(
                 summary = state.data,
@@ -207,7 +240,6 @@ private fun DashboardTopAppBar(
     onOpenChatbot: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenSubscription: () -> Unit,
-    onRefresh: () -> Unit,
     onOpenServerSettings: () -> Unit,
     onLogout: () -> Unit
 ) {
@@ -242,23 +274,11 @@ private fun DashboardTopAppBar(
                     )
                 }
 
-                // Refresh + Chatbot Quick Shortcut + Avatar Profil
+                // Chatbot Quick Shortcut + Avatar Profil
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    IconButton(
-                        onClick = onRefresh,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Muat ulang data dasbor",
-                            tint = NilaBluePrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
                     Surface(
                         modifier = Modifier
                             .size(36.dp)
@@ -305,20 +325,82 @@ private fun DashboardContent(
     onOpenChatbot: () -> Unit,
     onOpenSubscription: () -> Unit
 ) {
-    val scopedCycles = cycles.filter {
-        (filter.locationId == null || it.locationId == filter.locationId) &&
-            (filter.pondId == null || it.pondId == filter.pondId)
+    val scopedCycles = remember(cycles, filter.locationId, filter.pondId) {
+        cycles.filter {
+            (filter.locationId == null || it.locationId == filter.locationId) &&
+                (filter.pondId == null || it.pondId == filter.pondId)
+        }
     }
-    val selectedCycle = cycles.find { it.id == filter.cycleId }
-        ?: scopedCycles.firstOrNull { it.status == "aktif" }
-        ?: scopedCycles.firstOrNull()
-    val selectedPond = ponds.find { it.id == filter.pondId }
-        ?: selectedCycle?.let { cyc -> ponds.find { it.id == cyc.pondId } }
+    val selectedCycle = remember(cycles, scopedCycles, filter.cycleId) {
+        cycles.find { it.id == filter.cycleId }
+            ?: scopedCycles.firstOrNull { it.status == "aktif" }
+            ?: scopedCycles.firstOrNull()
+    }
+    val selectedPond = remember(ponds, filter.pondId, selectedCycle) {
+        ponds.find { it.id == filter.pondId }
+            ?: selectedCycle?.let { cyc -> ponds.find { it.id == cyc.pondId } }
+    }
 
-    val feedCost = summary.costByCategory.find { it.category == "pakan" }?.totalAmount ?: 0.0
-    val feedSharePct = if (summary.totalCost > 0) ((feedCost / summary.totalCost) * 100.0) else null
+    val feedSharePct = remember(summary.costByCategory, summary.totalCost) {
+        val feedCost = summary.costByCategory.find { it.category == "pakan" }?.totalAmount ?: 0.0
+        if (summary.totalCost > 0) ((feedCost / summary.totalCost) * 100.0) else null
+    }
     val categoryCount = if (summary.costCategoryCount > 0) summary.costCategoryCount else summary.costByCategory.size
     val activeSub = summary.subscription ?: subscription
+
+    val pondCardTitle = remember(filter.pondId, filter.cycleId, selectedPond, summary.totalPonds) {
+        when {
+            filter.pondId != null -> selectedPond?.name ?: "Kolam Dipilih"
+            selectedPond != null && filter.cycleId != null -> selectedPond.name
+            else -> "${summary.totalPonds} Kolam Budidaya"
+        }
+    }
+    val cycleCardSubtitle = remember(selectedCycle, summary.activeCycles, summary.totalLocations) {
+        when {
+            selectedCycle != null -> {
+                val days = daysSinceDate(selectedCycle.startDate)
+                val label = selectedCycle.name.ifBlank { selectedCycle.cycleCode }
+                val est = selectedCycle.estimatedHarvestDate?.let { " • Est. ${formatIndonesianDate(it)}" }.orEmpty()
+                if (days != null) "$label • Hari ke-$days$est" else "$label$est"
+            }
+            else -> "${summary.activeCycles} Siklus aktif di ${summary.totalLocations} lokasi"
+        }
+    }
+    val biomassTiles = remember(
+        summary.totalFeedKg,
+        summary.estimatedHarvestDate,
+        summary.activeCycles,
+        summary.harvestedCycles
+    ) {
+        listOf(
+            BiomassTileData(
+                label = "TOTAL PAKAN",
+                value = "${formatNumber(summary.totalFeedKg)} kg"
+            ),
+            BiomassTileData(
+                label = "ESTIMASI PANEN",
+                value = summary.estimatedHarvestDate?.let { formatIndonesianDate(it) } ?: "Belum Ada",
+                subtitle = "${summary.activeCycles} Siklus Aktif • ${summary.harvestedCycles} Dipanen"
+            )
+        )
+    }
+    val pondBars = remember(summary.pondSummaryPerformances) {
+        summary.pondSummaryPerformances.map { pond ->
+            GroupedBarDatum(
+                label = "${pond.pondName} (${pondStatusLabel(pond.pondStatus)})",
+                primaryLabel = "Pendapatan",
+                primaryValue = pond.totalRevenue,
+                primaryFormatted = formatRupiahCompact(pond.totalRevenue),
+                primaryColor = NilaGreenSecondary,
+                secondaryLabel = "Biaya",
+                secondaryValue = pond.totalCost,
+                secondaryFormatted = formatRupiahCompact(pond.totalCost),
+                secondaryColor = NilaBluePrimary,
+                summaryText = "Panen ${formatNumber(pond.totalHarvestKg)} kg • Laba ${formatRupiahCompact(pond.estimatedProfit)}" +
+                    (pond.hppPerKg?.let { " • HPP ${formatRupiahCompact(it)}/kg" } ?: "")
+            )
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 700.dp
@@ -328,33 +410,21 @@ private fun DashboardContent(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 1. Blue Hero Card (#0284C7 -> #0369A1) + Emerald Laba Pill (#10B981)
-            item {
+            item(key = "hero") {
                 HeroHarvestRevenueCard(summary = summary)
             }
 
             // 2. Active Pond & Cycle Header Card (below blue hero card)
-            item {
+            item(key = "active_pond_cycle") {
                 ActivePondCycleCard(
-                    pondName = when {
-                        filter.pondId != null -> selectedPond?.name ?: "Kolam Dipilih"
-                        selectedPond != null && filter.cycleId != null -> selectedPond.name
-                        else -> "${summary.totalPonds} Kolam Budidaya"
-                    },
-                    cycleSubtitle = when {
-                        selectedCycle != null -> {
-                            val days = daysSinceDate(selectedCycle.startDate)
-                            val label = selectedCycle.name.ifBlank { selectedCycle.cycleCode }
-                            val est = selectedCycle.estimatedHarvestDate?.let { " • Est. ${formatIndonesianDate(it)}" }.orEmpty()
-                            if (days != null) "$label • Hari ke-$days$est" else "$label$est"
-                        }
-                        else -> "${summary.activeCycles} Siklus aktif di ${summary.totalLocations} lokasi"
-                    },
+                    pondName = pondCardTitle,
+                    cycleSubtitle = cycleCardSubtitle,
                     onSwitchClick = onOpenScopeSelector
                 )
             }
 
             // 3. Side-by-side Financial Cards: TOTAL BIAYA & BIAYA / KG
-            item {
+            item(key = "financial_cards") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -413,7 +483,7 @@ private fun DashboardContent(
             }
 
             // 4. Produksi & Estimasi Panen
-            item {
+            item(key = "production_harvest") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -439,34 +509,24 @@ private fun DashboardContent(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
 
-                val biomassTiles = listOf(
-                    BiomassTileData(
-                        label = "TOTAL PAKAN",
-                        value = "${formatNumber(summary.totalFeedKg)} kg",
-                        subtitle = summary.estimatedFcr?.let { "Estimasi FCR ${formatNumber(it, 2)}" }
-                            ?: "FCR belum tersedia",
-                        subtitleColor = NilaGreenSecondary
-                    ),
-                    BiomassTileData(
-                        label = "ESTIMASI PANEN",
-                        value = summary.estimatedHarvestDate?.let { formatIndonesianDate(it) } ?: "Belum Ada",
-                        subtitle = "${summary.activeCycles} Siklus Aktif • ${summary.harvestedCycles} Dipanen",
-                        subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                )
-
                 val cols = if (isWide) 3 else 2
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     biomassTiles.chunked(cols).forEach { rowTiles ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Min),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             rowTiles.forEach { item ->
-                                BiomassMetricCard(
-                                    data = item,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                key(item.label) {
+                                    BiomassMetricCard(
+                                        data = item,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                    )
+                                }
                             }
                         }
                     }
@@ -483,24 +543,26 @@ private fun DashboardContent(
                                     color = NilaBluePrimary
                                 )
                                 summary.harvestEstimations.take(3).forEach { est ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = "${est.pondName.ifBlank { est.cycleCode }} (${est.cycleCode})",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = formatIndonesianDate(est.estimatedHarvestDate),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = NilaGreenSecondary
-                                        )
+                                    key(est.cycleId) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "${est.pondName.ifBlank { est.cycleCode }} (${est.cycleCode})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = formatIndonesianDate(est.estimatedHarvestDate),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = NilaGreenSecondary
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -510,7 +572,7 @@ private fun DashboardContent(
             }
 
             if (activeSub != null) {
-                item {
+                item(key = "subscription") {
                     val expiryLabel = when {
                         activeSub.plan == "premium" && !activeSub.premiumExpiresAt.isNullOrBlank() ->
                             "Berlaku s/d ${formatIndonesianDate(activeSub.premiumExpiresAt.take(10))}"
@@ -565,7 +627,7 @@ private fun DashboardContent(
             }
 
             // 6. Aktivitas Terkini Card
-            item {
+            item(key = "recent_activities") {
                 RecentActivitiesCard(
                     activities = summary.recentActivities,
                     fallbackFeedings = recentFeedings,
@@ -574,22 +636,7 @@ private fun DashboardContent(
             }
 
             // 7. Ringkasan Kinerja Kolam (Grafik Perbandingan Pendapatan vs Biaya + Ringkasan)
-            item {
-                val pondBars = summary.pondSummaryPerformances.map { pond ->
-                    GroupedBarDatum(
-                        label = "${pond.pondName} (${pondStatusLabel(pond.pondStatus)})",
-                        primaryLabel = "Pendapatan",
-                        primaryValue = pond.totalRevenue,
-                        primaryFormatted = formatRupiahCompact(pond.totalRevenue),
-                        primaryColor = NilaGreenSecondary,
-                        secondaryLabel = "Biaya",
-                        secondaryValue = pond.totalCost,
-                        secondaryFormatted = formatRupiahCompact(pond.totalCost),
-                        secondaryColor = NilaBluePrimary,
-                        summaryText = "Panen ${formatNumber(pond.totalHarvestKg)} kg • Laba ${formatRupiahCompact(pond.estimatedProfit)}" +
-                            (pond.hppPerKg?.let { " • HPP ${formatRupiahCompact(it)}/kg" } ?: "")
-                    )
-                }
+            item(key = "pond_performance_chart") {
                 NilaComparisonBarChartCard(
                     title = "Ringkasan Kinerja Kolam",
                     subtitle = "Perbandingan pendapatan & biaya produksi per kolam",
@@ -599,7 +646,7 @@ private fun DashboardContent(
                 )
             }
 
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            item(key = "bottom_spacer") { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
 }
@@ -789,11 +836,12 @@ private fun HeroHarvestRevenueCard(summary: DashboardSummaryDto) {
     }
 }
 
+@Immutable
 private data class BiomassTileData(
     val label: String,
     val value: String,
-    val subtitle: String,
-    val subtitleColor: Color
+    val subtitle: String? = null,
+    val subtitleColor: Color? = null
 )
 
 @Composable
@@ -818,15 +866,17 @@ private fun BiomassMetricCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = data.subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = data.subtitleColor,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (!data.subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = data.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = data.subtitleColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -936,59 +986,61 @@ private fun RecentActivitiesCard(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     displayItems.forEach { act ->
-                        val (icon, bg, tint) = when (act.type) {
-                            "kolam" -> Triple(Icons.Rounded.WaterDrop, NilaBlueContainer, NilaBluePrimary)
-                            "siklus" -> Triple(Icons.Rounded.Autorenew, NilaGreenContainer, NilaGreenDarkVariant)
-                            "pakan" -> Triple(Icons.Rounded.Restaurant, NilaGreenContainer, NilaGreenSecondary)
-                            "biaya" -> Triple(Icons.AutoMirrored.Rounded.ReceiptLong, Color(0xFFFEF3C7), NilaWarning)
-                            "panen" -> Triple(Icons.Rounded.SetMeal, NilaGreenContainer, NilaGreenSecondary)
-                            "catatan" -> Triple(Icons.Rounded.EditNote, NilaBlueContainer, NilaBluePrimary)
-                            else -> Triple(Icons.Rounded.Check, NilaBlueContainer, NilaBluePrimary)
-                        }
-                        val timeText = act.timestamp
-                            ?.take(16)
-                            ?.replace("T", " ")
-                            ?: "-"
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(bg),
-                                contentAlignment = Alignment.Center
+                        key(act.type, act.referenceId ?: act.title, act.timestamp) {
+                            val (icon, bg, tint) = when (act.type) {
+                                "kolam" -> Triple(Icons.Rounded.WaterDrop, NilaBlueContainer, NilaBluePrimary)
+                                "siklus" -> Triple(Icons.Rounded.Autorenew, NilaGreenContainer, NilaGreenDarkVariant)
+                                "pakan" -> Triple(Icons.Rounded.Restaurant, NilaGreenContainer, NilaGreenSecondary)
+                                "biaya" -> Triple(Icons.AutoMirrored.Rounded.ReceiptLong, Color(0xFFFEF3C7), NilaWarning)
+                                "panen" -> Triple(Icons.Rounded.SetMeal, NilaGreenContainer, NilaGreenSecondary)
+                                "catatan" -> Triple(Icons.Rounded.EditNote, NilaBlueContainer, NilaBluePrimary)
+                                else -> Triple(Icons.Rounded.Check, NilaBlueContainer, NilaBluePrimary)
+                            }
+                            val timeText = act.timestamp
+                                ?.take(16)
+                                ?.replace("T", " ")
+                                ?: "-"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    tint = tint,
-                                    modifier = Modifier.size(18.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(bg),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = tint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = act.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = act.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = timeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = act.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = act.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Text(
-                                text = timeText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }

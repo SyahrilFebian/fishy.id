@@ -20,6 +20,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -222,17 +223,31 @@ class AutentikasiController extends Controller
 
     public function ubahKataSandi(UbahKataSandiRequest $request): JsonResponse
     {
+        $mulaiMs = microtime(true);
         /** @var Pengguna $pengguna */
         $pengguna = auth('api')->user();
         $data = $request->validated();
 
         if (!Hash::check($data['kata_sandi_lama'], $pengguna->kata_sandi_hash)) {
+            Log::info('autentikasi.ubah_kata_sandi', [
+                'id_pengguna' => $pengguna->id_pengguna,
+                'hasil' => 'kata_sandi_lama_salah',
+                'durasi_ms' => round((microtime(true) - $mulaiMs) * 1000, 2),
+            ]);
             return ApiResponse::validasiGagal([
                 'kata_sandi_lama' => ['Kata sandi lama tidak sesuai'],
             ]);
         }
 
-        if (Hash::check($data['kata_sandi_baru'], $pengguna->kata_sandi_hash)) {
+        $samaDenganLama = hash_equals($data['kata_sandi_lama'], $data['kata_sandi_baru'])
+            || (strlen($data['kata_sandi_baru']) > 72 && Hash::check($data['kata_sandi_baru'], $pengguna->kata_sandi_hash));
+
+        if ($samaDenganLama) {
+            Log::info('autentikasi.ubah_kata_sandi', [
+                'id_pengguna' => $pengguna->id_pengguna,
+                'hasil' => 'kata_sandi_baru_sama',
+                'durasi_ms' => round((microtime(true) - $mulaiMs) * 1000, 2),
+            ]);
             return ApiResponse::validasiGagal([
                 'kata_sandi_baru' => ['Kata sandi baru harus berbeda dari kata sandi lama'],
             ]);
@@ -240,6 +255,12 @@ class AutentikasiController extends Controller
 
         $pengguna->update([
             'kata_sandi_hash' => Hash::make($data['kata_sandi_baru']),
+        ]);
+
+        Log::info('autentikasi.ubah_kata_sandi', [
+            'id_pengguna' => $pengguna->id_pengguna,
+            'hasil' => 'berhasil',
+            'durasi_ms' => round((microtime(true) - $mulaiMs) * 1000, 2),
         ]);
 
         return ApiResponse::berhasil('Kata sandi berhasil diperbarui', null);

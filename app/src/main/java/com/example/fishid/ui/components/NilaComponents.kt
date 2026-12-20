@@ -23,6 +23,7 @@ import com.example.fishid.BuildConfig
 import com.example.fishid.data.local.OfflineQueueEntry
 import com.example.fishid.data.remote.RetrofitClient
 import com.example.fishid.data.remote.ServerUrlResolver
+import com.example.fishid.data.sync.SyncIndicatorState
 import com.example.fishid.data.sync.SyncStatusUi
 import com.example.fishid.ui.theme.*
 import kotlinx.coroutines.launch
@@ -360,7 +361,7 @@ fun ServerConfigDialog(
 
     val lanPreset = BuildConfig.API_LAN_URL
         .takeIf { it.isNotBlank() }
-        ?: "http://192.168.1.x:8000/api/"
+        ?: "http://10.67.153.122:8000/api/"
     val onlinePreset = BuildConfig.API_ONLINE_URL
         .takeIf { it.isNotBlank() }
         ?: "https://api-anda.com/api/"
@@ -422,7 +423,7 @@ fun ServerConfigDialog(
                         testMessage = null
                     },
                     label = { Text("URL Base API") },
-                    placeholder = { Text("http://192.168.1.10:8000/api/") },
+                    placeholder = { Text("http://10.67.153.122:8000/api/") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -508,7 +509,7 @@ fun ServerConfigDialog(
         },
         confirmButton = {
             Button(
-                enabled = !isTesting && urlInput.isNotBlank() && !urlInput.contains("192.168.1.x"),
+                enabled = !isTesting && urlInput.isNotBlank() && !urlInput.contains(".x:"),
                 onClick = {
                     val normalized = ServerUrlResolver.normalizeApiBaseUrl(urlInput)
                     if (normalized.isNotBlank()) onSave(normalized)
@@ -530,40 +531,52 @@ fun SyncStatusBanner(
     onResolveConflicts: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val indicatorState = syncStatus.indicatorState()
     val showBanner = !syncStatus.isOnline ||
         syncStatus.isSyncing ||
         syncStatus.pendingCount > 0 ||
         syncStatus.conflictCount > 0 ||
-        !syncStatus.lastSyncError.isNullOrBlank()
+        !syncStatus.lastSyncError.isNullOrBlank() ||
+        syncStatus.showSyncedIndicator
 
     if (!showBanner) return
 
-    val bgColor = when {
-        syncStatus.conflictCount > 0 || !syncStatus.lastSyncError.isNullOrBlank() -> NilaErrorContainer
-        !syncStatus.isOnline -> Color(0xFFFEF3C7)
-        syncStatus.isSyncing -> NilaBlueContainer
-        else -> NilaGreenContainer
+    val bgColor = when (indicatorState) {
+        SyncIndicatorState.FAILED -> NilaErrorContainer
+        SyncIndicatorState.WAITING_ONLINE,
+        SyncIndicatorState.PENDING_LOCAL -> Color(0xFFFEF3C7)
+        SyncIndicatorState.SYNCING -> NilaBlueContainer
+        SyncIndicatorState.SYNCED -> NilaGreenContainer
     }
-    val fgColor = when {
-        syncStatus.conflictCount > 0 || !syncStatus.lastSyncError.isNullOrBlank() -> NilaError
-        !syncStatus.isOnline -> Color(0xFF92400E)
-        syncStatus.isSyncing -> NilaOnBlueContainer
-        else -> NilaOnGreenContainer
+    val fgColor = when (indicatorState) {
+        SyncIndicatorState.FAILED -> NilaError
+        SyncIndicatorState.WAITING_ONLINE,
+        SyncIndicatorState.PENDING_LOCAL -> Color(0xFF92400E)
+        SyncIndicatorState.SYNCING -> NilaOnBlueContainer
+        SyncIndicatorState.SYNCED -> NilaOnGreenContainer
     }
 
-    val message = when {
-        syncStatus.conflictCount > 0 -> "${syncStatus.conflictCount} konflik sinkronisasi perlu konfirmasi"
-        syncStatus.isSyncing -> syncStatus.lastSyncMessage ?: "Menyinkronkan data offline..."
-        !syncStatus.isOnline -> if (syncStatus.pendingCount > 0) {
-            "Mode Offline • ${syncStatus.pendingCount} data menunggu sinkronisasi"
-        } else {
-            "Mode Offline • Pencatatan disimpan lokal di perangkat"
+    val message = when (indicatorState) {
+        SyncIndicatorState.FAILED -> when {
+            syncStatus.conflictCount > 0 ->
+                "Gagal • ${syncStatus.conflictCount} konflik sinkronisasi perlu konfirmasi"
+            syncStatus.pendingCount > 0 && !syncStatus.lastSyncError.isNullOrBlank() ->
+                "Gagal • ${syncStatus.pendingCount} belum tersinkronisasi (${syncStatus.lastSyncError})"
+            !syncStatus.lastSyncError.isNullOrBlank() ->
+                "Gagal • ${syncStatus.lastSyncError}"
+            else -> "Gagal menyinkronkan data"
         }
-        !syncStatus.lastSyncError.isNullOrBlank() && syncStatus.pendingCount > 0 ->
-            "${syncStatus.pendingCount} data menunggu sinkron • ${syncStatus.lastSyncError}"
-        !syncStatus.lastSyncError.isNullOrBlank() -> syncStatus.lastSyncError
-        syncStatus.pendingCount > 0 -> "${syncStatus.pendingCount} data offline siap disinkronkan"
-        else -> "Tersinkronisasi"
+        SyncIndicatorState.SYNCING ->
+            syncStatus.lastSyncMessage ?: "Menyinkronkan data dengan server..."
+        SyncIndicatorState.WAITING_ONLINE -> if (syncStatus.pendingCount > 0) {
+            "Menunggu koneksi • ${syncStatus.pendingCount} data belum tersinkronisasi"
+        } else {
+            "Menunggu koneksi • Perubahan disimpan lokal"
+        }
+        SyncIndicatorState.PENDING_LOCAL ->
+            "Belum tersinkronisasi • ${syncStatus.pendingCount} perubahan lokal siap dikirim"
+        SyncIndicatorState.SYNCED ->
+            syncStatus.lastSyncMessage ?: "Tersinkronisasi"
     }
 
     Surface(

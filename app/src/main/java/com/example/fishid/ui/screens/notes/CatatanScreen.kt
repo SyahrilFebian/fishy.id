@@ -6,19 +6,19 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.example.fishid.data.sync.SyncStatusUi
 import com.example.fishid.ui.components.NilaCleanHeader
+import com.example.fishid.ui.components.SyncStatusBanner
 import com.example.fishid.ui.screens.cost.CostScreen
 import com.example.fishid.ui.screens.cost.CostViewModel
 import com.example.fishid.ui.screens.operations.OperationsScreen
 import com.example.fishid.ui.screens.operations.OperationsViewModel
 import com.example.fishid.ui.screens.operations.OpsSubTab
 import com.example.fishid.ui.theme.NilaBlueContainer
-import com.example.fishid.ui.theme.NilaBluePrimary
 import com.example.fishid.ui.theme.NilaGreenSecondary
 import com.example.fishid.ui.theme.NilaOnBlueContainer
 import com.example.fishid.ui.theme.NilaOutline
@@ -37,8 +37,19 @@ fun CatatanScreen(
     openAddOpsTrigger: Int,
     costViewModel: CostViewModel,
     opsViewModel: OperationsViewModel,
+    syncStatus: SyncStatusUi? = null,
+    onSyncNow: () -> Unit = {},
+    onResolveConflicts: () -> Unit = {},
     onHarvestChanged: () -> Unit = {}
 ) {
+    LaunchedEffect(selectedTab, costViewModel, opsViewModel) {
+        when (selectedTab) {
+            CatatanSubTab.COSTS -> costViewModel.refreshIfNeeded()
+            CatatanSubTab.FEEDING -> opsViewModel.refreshIfNeeded(OpsSubTab.FEEDING)
+            CatatanSubTab.HARVEST -> opsViewModel.refreshIfNeeded(OpsSubTab.HARVEST)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -48,27 +59,18 @@ fun CatatanScreen(
             title = "Catatan & Biaya",
             subtitle = "Biaya produksi, pakan & hasil panen",
             icon = Icons.Rounded.EditNote,
-            accentColor = NilaGreenSecondary,
-            trailing = {
-                IconButton(
-                    onClick = {
-                        when (selectedTab) {
-                            CatatanSubTab.COSTS -> costViewModel.refresh()
-                            CatatanSubTab.FEEDING, CatatanSubTab.HARVEST -> opsViewModel.refreshAll()
-                        }
-                    }
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Muat ulang",
-                        tint = NilaBluePrimary
-                    )
-                }
-            }
+            accentColor = NilaGreenSecondary
         )
 
         Surface(color = MaterialTheme.colorScheme.surface) {
             Column {
+                if (syncStatus != null) {
+                    SyncStatusBanner(
+                        syncStatus = syncStatus,
+                        onSyncNow = onSyncNow,
+                        onResolveConflicts = onResolveConflicts
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

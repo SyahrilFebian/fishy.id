@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\Kolam;
 use App\Models\Langganan;
 use App\Models\Pengguna;
 use App\Models\TransaksiLangganan;
@@ -80,9 +79,20 @@ class LanggananService
     }
 
     /**
-     * Menghitung ringkasan status langganan serta batas hak akses fitur pengguna.
+     * Memastikan status langganan terbaru dan menentukan apakah pengguna memiliki akses fitur penuh.
+     * Digunakan oleh endpoint yang tidak membutuhkan jumlah kolam (mis. perbandingan siklus).
      */
-    public function ringkasan(Pengguna $pengguna): array
+    public function bolehAksesFiturPenuh(Pengguna $pengguna): bool
+    {
+        return $this->resolusiStatusLangganan($pengguna)['punya_akses_penuh'];
+    }
+
+    /**
+     * Memeriksa dan memperbarui status langganan aktif/uji coba tanpa menghitung jumlah kolam.
+     *
+     * @return array{langganan: Langganan, sekarang: Carbon, dalam_uji_coba: bool, adalah_premium: bool, punya_akses_penuh: bool}
+     */
+    private function resolusiStatusLangganan(Pengguna $pengguna): array
     {
         $langganan = Langganan::where('id_pengguna', $pengguna->id_pengguna)->first();
 
@@ -108,17 +118,42 @@ class LanggananService
             && $langganan->uji_coba_berakhir_pada !== null
             && $sekarang->lte($langganan->uji_coba_berakhir_pada);
 
+        $adalahPremium = $langganan->paket === 'premium';
+
+        return [
+            'langganan' => $langganan,
+            'sekarang' => $sekarang,
+            'dalam_uji_coba' => $dalamUjiCoba,
+            'adalah_premium' => $adalahPremium,
+            'punya_akses_penuh' => $adalahPremium || $dalamUjiCoba,
+        ];
+    }
+
+    /**
+     * Menghitung ringkasan status langganan serta batas hak akses fitur pengguna.
+     */
+    public function ringkasan(Pengguna $pengguna, ?int $jumlahKolamTerpakai = null): array
+    {
+        $status = $this->resolusiStatusLangganan($pengguna);
+        /** @var Langganan $langganan */
+        $langganan = $status['langganan'];
+        /** @var Carbon $sekarang */
+        $sekarang = $status['sekarang'];
+        $dalamUjiCoba = $status['dalam_uji_coba'];
+        $adalahPremium = $status['adalah_premium'];
+        $punyaAksesPenuh = $status['punya_akses_penuh'];
+
         $sisaHariUjiCoba = 0;
         if ($langganan->uji_coba_berakhir_pada && $sekarang->lt($langganan->uji_coba_berakhir_pada)) {
             $sisaHariUjiCoba = (int) ceil($sekarang->diffInSeconds($langganan->uji_coba_berakhir_pada) / 86400);
         }
 
-        $adalahPremium = $langganan->paket === 'premium';
-        $punyaAksesPenuh = $adalahPremium || $dalamUjiCoba;
-
-        $jumlahKolamTerpakai = Kolam::whereHas('lokasiBudidaya', function ($query) use ($pengguna) {
-            $query->where('id_pengguna', $pengguna->id_pengguna);
-        })->count();
+        if ($jumlahKolamTerpakai === null) {
+            $jumlahKolamTerpakai = (int) DB::table('kolam AS k')
+                ->join('lokasi_budidaya AS l', 'l.id_lokasi', '=', 'k.id_lokasi')
+                ->where('l.id_pengguna', $pengguna->id_pengguna)
+                ->count();
+        }
 
         $batasMaksimalKolam = $adalahPremium ? null : self::BATAS_KOLAM_GRATIS;
         $tingkatEfektif = $adalahPremium ? 'premium' : ($dalamUjiCoba ? 'uji_coba' : 'gratis');

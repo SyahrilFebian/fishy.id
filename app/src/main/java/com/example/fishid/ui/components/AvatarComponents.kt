@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -17,11 +18,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -36,6 +40,11 @@ import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Locale
 
+private val avatarBitmapCache = object : LruCache<Int, ImageBitmap>(4) {}
+
+private fun avatarCacheKey(bytes: ByteArray): Int =
+    (bytes.size * 31) xor bytes.contentHashCode()
+
 @Composable
 fun ProfileAvatar(
     photoBytes: ByteArray?,
@@ -49,10 +58,25 @@ fun ProfileAvatar(
     initialTextStyle: TextStyle = MaterialTheme.typography.titleSmall,
     onClick: (() -> Unit)? = null
 ) {
-    val bitmap = remember(photoBytes) {
-        photoBytes?.let { bytes ->
-            runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+    val cacheKey = remember(photoBytes) { photoBytes?.let(::avatarCacheKey) }
+    val cachedBitmap = remember(cacheKey) { cacheKey?.let { avatarBitmapCache.get(it) } }
+    val bitmap by produceState(initialValue = cachedBitmap, key1 = photoBytes, key2 = cacheKey) {
+        if (photoBytes == null || cacheKey == null) {
+            value = null
+            return@produceState
         }
+        val existing = avatarBitmapCache.get(cacheKey)
+        if (existing != null) {
+            value = existing
+            return@produceState
+        }
+        val decoded = withContext(Dispatchers.Default) {
+            runCatching { BitmapFactory.decodeByteArray(photoBytes, 0, photoBytes.size)?.asImageBitmap() }.getOrNull()
+        }
+        if (decoded != null) {
+            avatarBitmapCache.put(cacheKey, decoded)
+        }
+        value = decoded
     }
 
     val baseModifier = modifier
@@ -67,9 +91,10 @@ fun ProfileAvatar(
         border = BorderStroke(borderWidth, borderColor)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            if (bitmap != null) {
+            val currentBitmap = bitmap
+            if (currentBitmap != null) {
                 Image(
-                    bitmap = bitmap,
+                    bitmap = currentBitmap,
                     contentDescription = "Foto profil $name",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

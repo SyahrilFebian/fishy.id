@@ -10,10 +10,15 @@ import com.example.fishid.data.remote.ServerUrlResolver
 import com.google.gson.Gson
 import java.io.File
 
+interface SyncSessionProvider {
+    fun getUserId(): Long
+    fun isLoggedIn(): Boolean
+}
+
 /**
  * Menyimpan token JWT, metadata sesi pengguna, cache langganan, cache foto profil, dan URL server Laravel.
  */
-class TokenManager(context: Context) {
+class TokenManager(context: Context) : SyncSessionProvider {
     private val appContext = context.applicationContext
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences("nilaku_session", Context.MODE_PRIVATE)
@@ -81,7 +86,7 @@ class TokenManager(context: Context) {
 
     fun getToken(): String? = prefs.getString(KEY_TOKEN, null)
 
-    fun getUserId(): Long = prefs.getLong(KEY_USER_ID, 0L)
+    override fun getUserId(): Long = prefs.getLong(KEY_USER_ID, 0L)
 
     fun getUserName(): String = prefs.getString(KEY_USER_NAME, "Pembudidaya") ?: "Pembudidaya"
 
@@ -146,7 +151,7 @@ class TokenManager(context: Context) {
         }.getOrDefault(SubscriptionSummaryDto())
     }
 
-    fun isLoggedIn(): Boolean = !getToken().isNullOrBlank()
+    override fun isLoggedIn(): Boolean = !getToken().isNullOrBlank()
 
     fun isEmulatorDevice(): Boolean = isEmulator()
 
@@ -155,6 +160,22 @@ class TokenManager(context: Context) {
         return !saved.isNullOrBlank() &&
             !ServerUrlResolver.isLegacyNodeUrl(saved) &&
             (isEmulator() || !ServerUrlResolver.isEmulatorOnlyHost(saved))
+    }
+
+    private fun cleanLastWorkingUrl(): String? {
+        val lastWorking = prefs.getString(KEY_LAST_WORKING_BASE_URL, null)
+            ?.takeIf { it.isNotBlank() && !ServerUrlResolver.isLegacyNodeUrl(it) }
+            ?.let(ServerUrlResolver::normalizeApiBaseUrl)
+            ?.takeIf { isEmulator() || !ServerUrlResolver.isEmulatorOnlyHost(it) }
+            ?: return null
+
+        val legacyOldDefaultLan = "http://192.168.1.9:8000/api/"
+        if (!hasCustomBaseUrl() && lastWorking == legacyOldDefaultLan &&
+            ServerUrlResolver.normalizeApiBaseUrl(BuildConfig.API_LAN_URL) != legacyOldDefaultLan
+        ) {
+            return null
+        }
+        return lastWorking
     }
 
     fun getBaseUrl(): String {
@@ -167,13 +188,7 @@ class TokenManager(context: Context) {
             prefs.edit().remove(KEY_BASE_URL).apply()
         }
 
-        val lastWorking = prefs.getString(KEY_LAST_WORKING_BASE_URL, null)
-        if (!lastWorking.isNullOrBlank() && !ServerUrlResolver.isLegacyNodeUrl(lastWorking)) {
-            val normalized = ServerUrlResolver.normalizeApiBaseUrl(lastWorking)
-            if (isEmulator() || !ServerUrlResolver.isEmulatorOnlyHost(normalized)) {
-                return normalized
-            }
-        }
+        cleanLastWorkingUrl()?.let { return it }
 
         return ServerUrlResolver.resolveDefaultBaseUrl(
             isEmulator = isEmulator(),
@@ -187,7 +202,7 @@ class TokenManager(context: Context) {
     fun getCandidateBaseUrls(): List<String> = ServerUrlResolver.resolveCandidateBaseUrls(
         isEmulator = isEmulator(),
         explicitSavedUrl = prefs.getString(KEY_BASE_URL, null),
-        lastWorkingUrl = prefs.getString(KEY_LAST_WORKING_BASE_URL, null),
+        lastWorkingUrl = cleanLastWorkingUrl(),
         emulatorUrl = BuildConfig.API_EMULATOR_URL,
         usbUrl = BuildConfig.API_USB_URL,
         lanUrl = BuildConfig.API_LAN_URL,
